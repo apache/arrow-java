@@ -51,6 +51,8 @@ public class ValidateVectorDataVisitor implements VectorVisitor<Void, Void> {
 
     // verify that the values in the offset buffer is non-decreasing
     int prevValue = offsetBuffer.getInt(0);
+    validateOrThrow(
+        prevValue >= 0, "The value at position 0 of the offset buffer is negative: %s.", prevValue);
     for (int i = 1; i <= valueCount; i++) {
       int curValue = offsetBuffer.getInt(i * 4);
       validateOrThrow(
@@ -77,6 +79,10 @@ public class ValidateVectorDataVisitor implements VectorVisitor<Void, Void> {
 
     // verify that the values in the large offset buffer is non-decreasing
     long prevValue = offsetBuffer.getLong(0);
+    validateOrThrow(
+        prevValue >= 0L,
+        "The value at position 0 of the large offset buffer is negative: %s.",
+        prevValue);
     for (int i = 1; i <= valueCount; i++) {
       long curValue = offsetBuffer.getLong((long) i * 8);
       validateOrThrow(
