@@ -174,8 +174,16 @@ public class BufferLedger implements ValueWithKeyIncluded<BufferAllocator>, Refe
     if (historicalLog != null) {
       historicalLog.recordEvent("retain(%d)", increment);
     }
-    final int originalReferenceCount = BUF_REF_CNT_UPDATER.getAndAdd(this, increment);
-    Preconditions.checkArgument(originalReferenceCount > 0);
+    int originalReferenceCount;
+    do {
+      originalReferenceCount = BUF_REF_CNT_UPDATER.get(this);
+      // Check before writing. An unconditional add leaves the count positive on a ledger
+      // that was already released, which lets the next retain() succeed and lets
+      // ArrowBuf's reference count check pass for memory that has already been freed.
+      Preconditions.checkArgument(
+          originalReferenceCount > 0, "retain() on a ledger with no remaining references");
+    } while (!BUF_REF_CNT_UPDATER.compareAndSet(
+        this, originalReferenceCount, originalReferenceCount + increment));
   }
 
   /**
