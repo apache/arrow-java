@@ -99,7 +99,7 @@ public class ArrowFlightJdbcFloat4VectorAccessor extends ArrowFlightJdbcAccessor
 
   @Override
   public double getDouble() {
-    return Double.parseDouble(Float.toString(this.getFloat()));
+    return this.getFloat();
   }
 
   @Override

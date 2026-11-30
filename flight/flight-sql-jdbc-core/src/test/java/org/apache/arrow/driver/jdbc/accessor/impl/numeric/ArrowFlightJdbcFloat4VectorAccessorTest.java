@@ -179,7 +179,7 @@ public class ArrowFlightJdbcFloat4VectorAccessorTest {
     accessorIterator.assertAccessorGetter(
         vector,
         ArrowFlightJdbcFloat4VectorAccessor::getDouble,
-        accessor -> is(Double.parseDouble(Float.toString(accessor.getFloat()))));
+        accessor -> is((double) accessor.getFloat()));
   }
 
   @Test
@@ -193,6 +193,9 @@ public class ArrowFlightJdbcFloat4VectorAccessorTest {
   @Test
   public void testShouldGetDecimalValuesWithoutFloatWideningArtifacts() throws Exception {
     final float[] values = {0.1f, -0.1f, 0.2f, 0.3f, 1.1f, 123.456f, 3.4e-5f, -0.0f};
+    final String[] expectedValues = {
+      "0.1", "-0.1", "0.2", "0.3", "1.1", "123.456", "3.4E-5", "-0.0"
+    };
     try (final Float4Vector float4Vector =
         new Float4Vector("ID", rootAllocatorTestExtension.getRootAllocator())) {
       for (int i = 0; i < values.length; i++) {
@@ -203,9 +206,7 @@ public class ArrowFlightJdbcFloat4VectorAccessorTest {
       accessorIterator.iterate(
           float4Vector,
           (accessor, currentRow) -> {
-            final String expected = Float.toString(values[currentRow]);
-            assertThat(accessor.getDouble(), is(Double.parseDouble(expected)));
-            assertThat(accessor.getObject(Double.class), is(Double.parseDouble(expected)));
+            final String expected = expectedValues[currentRow];
             assertThat(accessor.getBigDecimal(), is(new BigDecimal(expected)));
             assertThat(
                 accessor.getBigDecimal(9),
@@ -224,7 +225,6 @@ public class ArrowFlightJdbcFloat4VectorAccessorTest {
       accessorIterator.iterate(
           float4Vector,
           (accessor, currentRow) -> {
-            assertThat(accessor.getDouble(), is(0.1));
             assertThat(accessor.getBigDecimal(), is(new BigDecimal("0.1")));
             assertThat(accessor.getBigDecimal(9), is(new BigDecimal("0.100000000")));
           });
