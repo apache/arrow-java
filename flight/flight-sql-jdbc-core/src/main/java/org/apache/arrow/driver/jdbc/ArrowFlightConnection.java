@@ -148,6 +148,7 @@ public final class ArrowFlightConnection extends AvaticaConnection {
         .withConnectTimeout(config.getConnectTimeout())
         .withDriverVersion(driverVersion)
         .withOAuthConfiguration(config.getOauthConfiguration())
+        .withProxyDetector(config.getProxyDetector())
         .build();
   }
 

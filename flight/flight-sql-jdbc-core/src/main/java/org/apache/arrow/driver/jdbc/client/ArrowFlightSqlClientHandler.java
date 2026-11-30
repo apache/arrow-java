@@ -18,6 +18,7 @@ package org.apache.arrow.driver.jdbc.client;
 
 import com.google.common.collect.ImmutableMap;
 import io.grpc.ManagedChannel;
+import io.grpc.ProxyDetector;
 import io.grpc.netty.NettyChannelBuilder;
 import io.netty.channel.ChannelOption;
 import java.io.IOException;
@@ -783,6 +784,8 @@ public final class ArrowFlightSqlClientHandler implements AutoCloseable {
 
     @VisibleForTesting @Nullable OAuthConfiguration oauthConfig;
 
+    @VisibleForTesting @Nullable ProxyDetector proxyDetector;
+
     // These two middleware are for internal use within build() and should not be
     // exposed by builder
     // APIs.
@@ -826,6 +829,7 @@ public final class ArrowFlightSqlClientHandler implements AutoCloseable {
       this.oauthConfig = original.oauthConfig;
       this.ownsSession = false;
       this.followEndpointLocations = original.followEndpointLocations;
+      this.proxyDetector = original.proxyDetector;
 
       if (original.retainCookies) {
         this.cookieFactory = original.cookieFactory;
@@ -1212,6 +1216,18 @@ public final class ArrowFlightSqlClientHandler implements AutoCloseable {
       return this;
     }
 
+    /**
+     * Sets the {@link ProxyDetector} for this handler, which overrides the JVM-wide proxy settings
+     * used by default.
+     *
+     * @param proxyDetector the proxy detector, or null to use the default one
+     * @return this builder instance
+     */
+    public Builder withProxyDetector(ProxyDetector proxyDetector) {
+      this.proxyDetector = proxyDetector;
+      return this;
+    }
+
     public String getCacheKey() {
       return getLocation().toString();
     }
@@ -1299,6 +1315,10 @@ public final class ArrowFlightSqlClientHandler implements AutoCloseable {
         NettyChannelBuilder channelBuilder = clientBuilder.build();
 
         channelBuilder.userAgent(userAgent);
+
+        if (proxyDetector != null) {
+          channelBuilder.proxyDetector(proxyDetector);
+        }
 
         if (connectTimeout != null) {
           channelBuilder.withOption(
