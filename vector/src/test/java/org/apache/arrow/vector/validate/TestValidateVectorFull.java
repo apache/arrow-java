@@ -32,8 +32,10 @@ import org.apache.arrow.vector.Decimal256Vector;
 import org.apache.arrow.vector.DecimalVector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.IntVector;
+import org.apache.arrow.vector.LargeVarBinaryVector;
 import org.apache.arrow.vector.LargeVarCharVector;
 import org.apache.arrow.vector.ValueVector;
+import org.apache.arrow.vector.VarBinaryVector;
 import org.apache.arrow.vector.VarCharVector;
 import org.apache.arrow.vector.ViewVarCharVector;
 import org.apache.arrow.vector.complex.DenseUnionVector;
@@ -461,6 +463,52 @@ public class TestValidateVectorFull {
       ValidateUtil.ValidateException e =
           assertThrows(ValidateUtil.ValidateException.class, vector::validateFull);
       assertTrue(e.getMessage().contains("Decimal"));
+    }
+  }
+
+  @Test
+  public void testValidateNegativeFirstOffset() {
+    byte[] aaa = "aaa".getBytes(StandardCharsets.UTF_8);
+    byte[] bbb = "bbb".getBytes(StandardCharsets.UTF_8);
+
+    try (final VarBinaryVector vector = new VarBinaryVector("v", allocator)) {
+      setVector(vector, aaa, bbb);
+      vector.getOffsetBuffer().setInt(0, -4);
+      ValidateUtil.ValidateException e =
+          assertThrows(ValidateUtil.ValidateException.class, () -> validateFull(vector));
+      assertTrue(
+          e.getMessage().contains("The value at position 0 of the offset buffer is negative"));
+    }
+
+    try (final LargeVarBinaryVector vector = new LargeVarBinaryVector("v", allocator)) {
+      vector.setSafe(0, aaa);
+      vector.setSafe(1, bbb);
+      vector.setValueCount(2);
+      vector.getOffsetBuffer().setLong(0, -4);
+      ValidateUtil.ValidateException e =
+          assertThrows(ValidateUtil.ValidateException.class, () -> validateFull(vector));
+      assertTrue(
+          e.getMessage()
+              .contains("The value at position 0 of the large offset buffer is negative"));
+    }
+
+    try (final ListVector vector = ListVector.empty("v", allocator)) {
+      setVector(vector, Arrays.asList(1, 2, 3), Arrays.asList(4, 5));
+      vector.getOffsetBuffer().setInt(0, -1);
+      ValidateUtil.ValidateException e =
+          assertThrows(ValidateUtil.ValidateException.class, () -> validateFull(vector));
+      assertTrue(
+          e.getMessage().contains("The value at position 0 of the offset buffer is negative"));
+    }
+
+    try (final LargeListVector vector = LargeListVector.empty("v", allocator)) {
+      setVector(vector, Arrays.asList(1, 2, 3), Arrays.asList(4, 5));
+      vector.getOffsetBuffer().setLong(0, -1);
+      ValidateUtil.ValidateException e =
+          assertThrows(ValidateUtil.ValidateException.class, () -> validateFull(vector));
+      assertTrue(
+          e.getMessage()
+              .contains("The value at position 0 of the large offset buffer is negative"));
     }
   }
 }
