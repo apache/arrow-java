@@ -16,15 +16,14 @@
  */
 package org.apache.arrow.driver.jdbc.converter.impl;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.TimeZone;
 import org.apache.arrow.vector.FieldVector;
-import org.apache.arrow.vector.TimeStampMicroTZVector;
-import org.apache.arrow.vector.TimeStampMicroVector;
-import org.apache.arrow.vector.TimeStampMilliTZVector;
-import org.apache.arrow.vector.TimeStampMilliVector;
-import org.apache.arrow.vector.TimeStampNanoTZVector;
-import org.apache.arrow.vector.TimeStampNanoVector;
-import org.apache.arrow.vector.TimeStampSecTZVector;
-import org.apache.arrow.vector.TimeStampSecVector;
+import org.apache.arrow.vector.TimeStampVector;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.calcite.avatica.AvaticaParameter;
@@ -33,37 +32,75 @@ import org.apache.calcite.avatica.remote.TypedValue;
 /** AvaticaParameterConverter for Timestamp Arrow types. */
 public class TimestampAvaticaParameterConverter extends BaseAvaticaParameterConverter {
 
+  private static final long MILLIS_PER_SECOND = 1_000L;
+  private static final long MICROS_PER_SECOND = 1_000_000L;
+  private static final long NANOS_PER_SECOND = 1_000_000_000L;
+
   public TimestampAvaticaParameterConverter(ArrowType.Timestamp type) {}
 
   @Override
   public boolean bindParameter(FieldVector vector, TypedValue typedValue, int index) {
-    long value = (long) typedValue.toLocal();
-    if (vector instanceof TimeStampSecVector) {
-      ((TimeStampSecVector) vector).setSafe(index, value);
-      return true;
-    } else if (vector instanceof TimeStampMicroVector) {
-      ((TimeStampMicroVector) vector).setSafe(index, value);
-      return true;
-    } else if (vector instanceof TimeStampMilliVector) {
-      ((TimeStampMilliVector) vector).setSafe(index, value);
-      return true;
-    } else if (vector instanceof TimeStampNanoVector) {
-      ((TimeStampNanoVector) vector).setSafe(index, value);
-      return true;
-    } else if (vector instanceof TimeStampSecTZVector) {
-      ((TimeStampSecTZVector) vector).setSafe(index, value);
-      return true;
-    } else if (vector instanceof TimeStampMicroTZVector) {
-      ((TimeStampMicroTZVector) vector).setSafe(index, value);
-      return true;
-    } else if (vector instanceof TimeStampMilliTZVector) {
-      ((TimeStampMilliTZVector) vector).setSafe(index, value);
-      return true;
-    } else if (vector instanceof TimeStampNanoTZVector) {
-      ((TimeStampNanoTZVector) vector).setSafe(index, value);
-      return true;
+    if (!(vector instanceof TimeStampVector)) {
+      return false;
     }
-    return false;
+    final ArrowType.Timestamp type = (ArrowType.Timestamp) vector.getField().getType();
+    final Instant instant = toInstant(typedValue.toLocal(), type.getTimezone());
+    ((TimeStampVector) vector).setSafe(index, toVectorValue(instant, type));
+    return true;
+  }
+
+  /**
+   * Converts the parameter value to the instant to store in the vector. For a vector without a time
+   * zone, this is the wall-clock time of the value as if it was in UTC.
+   */
+  private static Instant toInstant(Object value, String vectorTimeZone) {
+    if (value instanceof LocalDateTime) {
+      final LocalDateTime localDateTime = (LocalDateTime) value;
+      return vectorTimeZone == null
+          ? localDateTime.toInstant(ZoneOffset.UTC)
+          : localDateTime.atZone(TimeZone.getTimeZone(vectorTimeZone).toZoneId()).toInstant();
+    } else if (value instanceof Instant
+        || value instanceof OffsetDateTime
+        || value instanceof ZonedDateTime) {
+      if (vectorTimeZone == null) {
+        throw new UnsupportedOperationException(
+            String.format(
+                "Can't bind %s to a timestamp parameter without a time zone; use LocalDateTime.",
+                value.getClass().getSimpleName()));
+      }
+      if (value instanceof Instant) {
+        return (Instant) value;
+      }
+      return value instanceof OffsetDateTime
+          ? ((OffsetDateTime) value).toInstant()
+          : ((ZonedDateTime) value).toInstant();
+    }
+    // Avatica passes java.sql.Timestamp and java.util.Date as milliseconds since the epoch,
+    // already adjusted by the offset of the connection calendar.
+    return Instant.ofEpochMilli((long) value);
+  }
+
+  private static long toVectorValue(Instant instant, ArrowType.Timestamp type) {
+    final long seconds = instant.getEpochSecond();
+    final long nanos = instant.getNano();
+    switch (type.getUnit()) {
+      case SECOND:
+        return seconds;
+      case MILLISECOND:
+        return toUnit(seconds, nanos, MILLIS_PER_SECOND);
+      case MICROSECOND:
+        return toUnit(seconds, nanos, MICROS_PER_SECOND);
+      case NANOSECOND:
+        return toUnit(seconds, nanos, NANOS_PER_SECOND);
+      default:
+        throw new UnsupportedOperationException("Invalid Arrow time unit");
+    }
+  }
+
+  private static long toUnit(long seconds, long nanos, long unitsPerSecond) {
+    // Fails with ArithmeticException instead of binding a wrong value if it does not fit in a long
+    return Math.addExact(
+        Math.multiplyExact(seconds, unitsPerSecond), nanos / (NANOS_PER_SECOND / unitsPerSecond));
   }
 
   @Override
