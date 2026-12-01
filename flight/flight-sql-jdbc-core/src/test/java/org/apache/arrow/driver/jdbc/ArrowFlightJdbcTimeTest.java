@@ -22,6 +22,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.LocalTime;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
@@ -80,6 +81,19 @@ public class ArrowFlightJdbcTimeTest {
     ArrowFlightJdbcTime time = new ArrowFlightJdbcTime(localTime);
     assertThat(time.toString(), is("05:06:07.000000001"));
     assertThat(time.toLocalTime(), is(localTime));
+  }
+
+  @Test
+  public void testPrintingFractionIgnoresDefaultLocale() {
+    final Locale defaultLocale = Locale.getDefault();
+    try {
+      Locale.setDefault(Locale.forLanguageTag("ar-EG"));
+      ArrowFlightJdbcTime time =
+          new ArrowFlightJdbcTime(LocalTime.of(hour, minute, second, 123_456_000));
+      assertThat(time.toString(), is("05:06:07.123456"));
+    } finally {
+      Locale.setDefault(defaultLocale);
+    }
   }
 
   @Test

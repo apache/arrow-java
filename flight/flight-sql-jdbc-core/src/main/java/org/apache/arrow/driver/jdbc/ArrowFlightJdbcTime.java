@@ -18,6 +18,7 @@ package org.apache.arrow.driver.jdbc;
 
 import java.sql.Time;
 import java.time.LocalTime;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import org.apache.arrow.util.VisibleForTesting;
 
@@ -78,7 +79,7 @@ public class ArrowFlightJdbcTime extends Time {
 
     if (nanos > 0) {
       final int digits = nanos % 1_000_000 == 0 ? 3 : nanos % 1_000 == 0 ? 6 : 9;
-      time.append('.').append(String.format("%09d", nanos), 0, digits);
+      time.append('.').append(String.format(Locale.ROOT, "%09d", nanos), 0, digits);
     }
 
     return time.toString();
