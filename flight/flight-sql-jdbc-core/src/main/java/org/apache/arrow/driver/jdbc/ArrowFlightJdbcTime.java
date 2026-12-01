@@ -16,14 +16,8 @@
  */
 package org.apache.arrow.driver.jdbc;
 
-import static org.apache.calcite.avatica.util.DateTimeUtils.MILLIS_PER_DAY;
-
-import com.google.common.collect.ImmutableList;
 import java.sql.Time;
 import java.time.LocalTime;
-import java.time.temporal.ChronoField;
-import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import org.apache.arrow.util.VisibleForTesting;
 
@@ -32,13 +26,10 @@ import org.apache.arrow.util.VisibleForTesting;
  * this#toString.
  */
 public class ArrowFlightJdbcTime extends Time {
-  private static final List<String> LEADING_ZEROES = ImmutableList.of("", "0", "00");
+  private static final int NANOS_PER_SECOND = 1_000_000_000;
 
-  // Desired length of the millisecond portion should be 3
-  private static final int DESIRED_MILLIS_LENGTH = 3;
-
-  // Millis of the date time object.
-  private final int millisReprValue;
+  // Fraction of the second in nanoseconds. java.sql.Time itself only holds milliseconds.
+  private final int nanos;
 
   /**
    * Constructs this object based on epoch millis.
@@ -46,8 +37,21 @@ public class ArrowFlightJdbcTime extends Time {
    * @param milliseconds milliseconds representing Time.
    */
   public ArrowFlightJdbcTime(final long milliseconds) {
+    this(milliseconds, (int) TimeUnit.MILLISECONDS.toNanos(Math.floorMod(milliseconds, 1000L)));
+  }
+
+  /**
+   * Constructs this object based on epoch millis and the full fraction of the second.
+   *
+   * @param milliseconds milliseconds representing Time.
+   * @param nanos fraction of the second in nanoseconds, including the millisecond part.
+   */
+  public ArrowFlightJdbcTime(final long milliseconds, final int nanos) {
     super(milliseconds);
-    millisReprValue = getMillisReprValue(milliseconds);
+    if (nanos < 0 || nanos >= NANOS_PER_SECOND) {
+      throw new IllegalArgumentException("nanos must be between 0 and 999999999: " + nanos);
+    }
+    this.nanos = nanos;
   }
 
   @VisibleForTesting
@@ -55,44 +59,33 @@ public class ArrowFlightJdbcTime extends Time {
     // Although the constructor is deprecated, this is the exact same code as
     // Time#valueOf(LocalTime)
     super(time.getHour(), time.getMinute(), time.getSecond());
-    millisReprValue = time.get(ChronoField.MILLI_OF_SECOND);
+    nanos = time.getNano();
   }
 
-  private int getMillisReprValue(long milliseconds) {
-    // Extract the millisecond part from epoch nano day
-    if (milliseconds >= MILLIS_PER_DAY) {
-      // Convert to Epoch Day
-      milliseconds %= MILLIS_PER_DAY;
-    } else if (milliseconds < 0) {
-      // LocalTime#ofNanoDay only accepts positive values
-      milliseconds -= ((milliseconds / MILLIS_PER_DAY) - 1) * MILLIS_PER_DAY;
-    }
-    return LocalTime.ofNanoOfDay(TimeUnit.MILLISECONDS.toNanos(milliseconds))
-        .get(ChronoField.MILLI_OF_SECOND);
+  /** Returns the time with the full fraction of the second, not only whole seconds. */
+  @Override
+  public LocalTime toLocalTime() {
+    return super.toLocalTime().withNano(nanos);
   }
 
+  /**
+   * Formats the time as {@code hh:mm:ss}, followed by 3, 6 or 9 fractional digits if the fraction
+   * of the second is not zero.
+   */
   @Override
   public String toString() {
     final StringBuilder time = new StringBuilder().append(super.toString());
 
-    if (millisReprValue > 0) {
-      final String millisString = Integer.toString(millisReprValue);
-
-      // dot to separate the fractional seconds
-      time.append(".");
-
-      final int millisLength = millisString.length();
-      if (millisLength < DESIRED_MILLIS_LENGTH) {
-        // add necessary leading zeroes
-        time.append(LEADING_ZEROES.get(DESIRED_MILLIS_LENGTH - millisLength));
-      }
-      time.append(millisString);
+    if (nanos > 0) {
+      final int digits = nanos % 1_000_000 == 0 ? 3 : nanos % 1_000 == 0 ? 6 : 9;
+      time.append('.').append(String.format("%09d", nanos), 0, digits);
     }
 
     return time.toString();
   }
 
-  // Spotbugs requires these methods to be overridden
+  // Spotbugs requires these methods to be overridden. Like java.sql.Time, equality is based on the
+  // millisecond value only, so that this class stays interchangeable with java.sql.Time.
   @Override
   public boolean equals(Object obj) {
     return super.equals(obj);
@@ -100,6 +93,6 @@ public class ArrowFlightJdbcTime extends Time {
 
   @Override
   public int hashCode() {
-    return Objects.hash(super.hashCode(), this.millisReprValue);
+    return super.hashCode();
   }
 }

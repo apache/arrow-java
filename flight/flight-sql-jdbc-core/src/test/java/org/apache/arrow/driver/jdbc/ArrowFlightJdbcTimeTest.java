@@ -19,6 +19,7 @@ package org.apache.arrow.driver.jdbc;
 import static org.hamcrest.CoreMatchers.endsWith;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.LocalTime;
 import java.util.concurrent.TimeUnit;
@@ -63,6 +64,40 @@ public class ArrowFlightJdbcTimeTest {
     assertThat(time.getHours(), is(hour));
     assertThat(time.getMinutes(), is(minute));
     assertThat(time.getSeconds(), is(second));
+  }
+
+  @Test
+  public void testPrintingMicros() {
+    LocalTime localTime = LocalTime.of(hour, minute, second, 123_456_000);
+    ArrowFlightJdbcTime time = new ArrowFlightJdbcTime(localTime);
+    assertThat(time.toString(), is("05:06:07.123456"));
+    assertThat(time.toLocalTime(), is(localTime));
+  }
+
+  @Test
+  public void testPrintingNanos() {
+    LocalTime localTime = LocalTime.of(hour, minute, second, 1);
+    ArrowFlightJdbcTime time = new ArrowFlightJdbcTime(localTime);
+    assertThat(time.toString(), is("05:06:07.000000001"));
+    assertThat(time.toLocalTime(), is(localTime));
+  }
+
+  @Test
+  public void testPrintingWholeSeconds() {
+    ArrowFlightJdbcTime time = new ArrowFlightJdbcTime(LocalTime.of(hour, minute, second));
+    assertThat(time.toString(), is("05:06:07"));
+  }
+
+  @Test
+  public void testMillisAndNanosConstructor() {
+    long millis = new ArrowFlightJdbcTime(LocalTime.of(hour, minute, second)).getTime() + 123;
+    ArrowFlightJdbcTime time = new ArrowFlightJdbcTime(millis, 123_456_789);
+    assertThat(time.getTime(), is(millis));
+    assertThat(time.toString(), is("05:06:07.123456789"));
+    assertThat(new ArrowFlightJdbcTime(millis).toString(), is("05:06:07.123"));
+    assertThrows(IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(millis, -1));
+    assertThrows(
+        IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(millis, 1_000_000_000));
   }
 
   @Test
