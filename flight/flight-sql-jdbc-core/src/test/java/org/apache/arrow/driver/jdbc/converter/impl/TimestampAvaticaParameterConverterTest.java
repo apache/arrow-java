@@ -118,6 +118,24 @@ public class TimestampAvaticaParameterConverterTest {
 
   @ParameterizedTest
   @MethodSource("units")
+  public void testBindLongIsNotConverted(TimeUnit unit, long unitsPerSecond, long fraction) {
+    // For PreparedStatement.setLong(i, value) and setObject(i, Long), the value is already in the
+    // unit of the vector. The last value does not fit in a long if it is read as milliseconds.
+    long[] longs = {
+      0L, -1L, EPOCH_SECOND, 1_710_506_096_123L, 1_710_506_096_123_456L, 1_710_506_096_123_456_789L
+    };
+    for (long expected : longs) {
+      TypedValue value =
+          TypedValue.ofJdbc(ColumnMetaData.Rep.LONG, expected, Calendar.getInstance());
+
+      assertEquals(expected, bind(unit, null, value));
+      assertEquals(expected, bind(unit, "UTC", value));
+      assertEquals(expected, bind(unit, NEW_YORK, value));
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("units")
   public void testBindLocalDateTime(TimeUnit unit, long unitsPerSecond, long fraction) {
     TypedValue value = objectValue(LOCAL_DATE_TIME);
 

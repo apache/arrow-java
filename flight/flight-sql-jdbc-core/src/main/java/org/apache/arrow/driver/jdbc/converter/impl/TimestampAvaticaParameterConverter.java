@@ -27,6 +27,7 @@ import org.apache.arrow.vector.TimeStampVector;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.calcite.avatica.AvaticaParameter;
+import org.apache.calcite.avatica.ColumnMetaData;
 import org.apache.calcite.avatica.remote.TypedValue;
 
 /** AvaticaParameterConverter for Timestamp Arrow types. */
@@ -42,6 +43,11 @@ public class TimestampAvaticaParameterConverter extends BaseAvaticaParameterConv
   public boolean bindParameter(FieldVector vector, TypedValue typedValue, int index) {
     if (!(vector instanceof TimeStampVector)) {
       return false;
+    }
+    if (typedValue.type == ColumnMetaData.Rep.LONG) {
+      // setLong / setObject(Long): the value is already in the unit of the vector
+      ((TimeStampVector) vector).setSafe(index, (long) typedValue.toLocal());
+      return true;
     }
     final ArrowType.Timestamp type = (ArrowType.Timestamp) vector.getField().getType();
     final Instant instant = toInstant(typedValue.toLocal(), type.getTimezone());
