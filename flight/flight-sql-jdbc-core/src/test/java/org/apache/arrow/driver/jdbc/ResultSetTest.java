@@ -40,6 +40,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLDataException;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLTimeoutException;
 import java.sql.Statement;
 import java.sql.Struct;
@@ -137,7 +138,14 @@ public class ResultSetTest {
         assertTrue(result.next());
         assertEquals(Map.of("count", 12), result.getObject("value"));
         assertEquals(Map.of("count", 12), result.getObject(1, Map.class));
-        assertArrayEquals(new Object[] {12}, result.getObject(1, Struct.class).getAttributes());
+        Struct value = result.getObject(1, Struct.class);
+        Object[] expected = {12};
+        assertArrayEquals(expected, value.getAttributes());
+        assertArrayEquals(expected, value.getAttributes(Map.of()));
+        assertArrayEquals(expected, value.getAttributes(null));
+        assertThrows(
+            SQLFeatureNotSupportedException.class,
+            () -> value.getAttributes(Map.of("STRUCT", Object.class)));
         assertTrue(result.next());
         assertNull(result.getObject(1, Struct.class));
         assertTrue(result.wasNull());

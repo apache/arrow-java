@@ -17,6 +17,7 @@
 package org.apache.arrow.driver.jdbc.accessor.impl.complex;
 
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Struct;
 import java.util.List;
 import java.util.Map;
@@ -77,6 +78,14 @@ public class ArrowFlightJdbcStructVectorAccessor extends ArrowFlightJdbcAccessor
             .map(vector -> vector.getObject(currentRow))
             .collect(Collectors.toList());
 
-    return new StructImpl(attributes);
+    return new StructImpl(attributes) {
+      @Override
+      public Object[] getAttributes(Map<String, Class<?>> map) throws SQLException {
+        if (map != null && !map.isEmpty()) {
+          throw new SQLFeatureNotSupportedException("Custom type maps are not supported");
+        }
+        return getAttributes();
+      }
+    };
   }
 }
