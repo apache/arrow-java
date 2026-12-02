@@ -227,7 +227,17 @@ By default, the driver uses the JVM proxy settings, such as the
 ``https.proxyHost`` and ``https.proxyPort`` system properties. A proxy
 can instead be configured per connection with the following properties.
 They are only used when ``useProxy`` is enabled, in which case they
-take precedence over the JVM proxy settings.
+take precedence over the JVM proxy settings. They also apply to the
+requests sent to the OAuth token endpoint, which are sent through the
+proxy unless the token endpoint host matches ``nonProxyHosts``.
+
+.. note::
+
+   Proxy authentication is not supported for the requests sent to the
+   OAuth token endpoint: ``proxyUser`` and ``proxyPassword`` are only used
+   for the connection to the Flight SQL server, and the token requests are
+   sent through the proxy without credentials. The proxy must therefore
+   allow unauthenticated access to the token endpoint.
 
 .. list-table::
    :header-rows: 1

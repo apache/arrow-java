@@ -22,9 +22,17 @@ import com.nimbusds.oauth2.sdk.TokenErrorResponse;
 import com.nimbusds.oauth2.sdk.TokenRequest;
 import com.nimbusds.oauth2.sdk.TokenResponse;
 import com.nimbusds.oauth2.sdk.auth.ClientAuthentication;
+import com.nimbusds.oauth2.sdk.http.HTTPRequest;
+import com.nimbusds.oauth2.sdk.http.HTTPResponse;
 import com.nimbusds.oauth2.sdk.token.AccessToken;
+import io.grpc.HttpConnectProxiedSocketAddress;
+import io.grpc.ProxiedSocketAddress;
+import io.grpc.ProxyDetector;
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.URI;
+import java.net.URL;
 import java.sql.SQLException;
 import java.time.Instant;
 import org.apache.arrow.util.VisibleForTesting;
@@ -46,6 +54,12 @@ public abstract class AbstractOAuthTokenProvider implements OAuthTokenProvider {
   @VisibleForTesting @Nullable ClientAuthentication clientAuth;
 
   @VisibleForTesting @Nullable Scope scope;
+
+  /**
+   * Decides whether the token requests go through a proxy. When null, the JVM-wide proxy settings
+   * apply.
+   */
+  @VisibleForTesting @Nullable ProxyDetector proxyDetector;
 
   @Override
   public String getValidToken() throws SQLException {
@@ -74,7 +88,7 @@ public abstract class AbstractOAuthTokenProvider implements OAuthTokenProvider {
   protected TokenInfo fetchNewToken() throws SQLException {
     try {
       TokenRequest request = buildTokenRequest();
-      TokenResponse response = TokenResponse.parse(request.toHTTPRequest().send());
+      TokenResponse response = TokenResponse.parse(send(request.toHTTPRequest()));
 
       if (!response.indicatesSuccess()) {
         TokenErrorResponse errorResponse = response.toErrorResponse();
@@ -97,6 +111,36 @@ public abstract class AbstractOAuthTokenProvider implements OAuthTokenProvider {
     } catch (IOException e) {
       throw new SQLException("Failed to send OAuth token request", e);
     }
+  }
+
+  /**
+   * Sends the token request, honoring the configured {@link ProxyDetector} if any.
+   *
+   * <p>The request is sent through the proxy with {@link HTTPRequest#setProxy(Proxy)}, which does
+   * not support proxy authentication: the proxy user and password are not used.
+   *
+   * @param httpRequest the HTTP request to send to the authorization server
+   * @return the HTTP response
+   * @throws IOException if the request cannot be sent
+   */
+  private HTTPResponse send(HTTPRequest httpRequest) throws IOException {
+    if (proxyDetector == null) {
+      return httpRequest.send();
+    }
+
+    final URL url = httpRequest.getURL();
+    final int port = url.getPort() != -1 ? url.getPort() : url.getDefaultPort();
+    final ProxiedSocketAddress proxied =
+        proxyDetector.proxyFor(InetSocketAddress.createUnresolved(url.getHost(), port));
+    if (!(proxied instanceof HttpConnectProxiedSocketAddress)) {
+      // The target is not proxied: connect directly, ignoring the JVM-wide proxy settings.
+      httpRequest.setProxy(Proxy.NO_PROXY);
+      return httpRequest.send();
+    }
+
+    final HttpConnectProxiedSocketAddress httpProxy = (HttpConnectProxiedSocketAddress) proxied;
+    httpRequest.setProxy(new Proxy(Proxy.Type.HTTP, httpProxy.getProxyAddress()));
+    return httpRequest.send();
   }
 
   /**

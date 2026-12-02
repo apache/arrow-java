@@ -1329,7 +1329,7 @@ public final class ArrowFlightSqlClientHandler implements AutoCloseable {
         final ArrayList<CallOption> credentialOptions = new ArrayList<>();
         // Authentication priority: OAuth > token > username/password
         if (oauthConfig != null) {
-          OAuthTokenProvider tokenProvider = oauthConfig.createTokenProvider();
+          OAuthTokenProvider tokenProvider = oauthConfig.createTokenProvider(proxyDetector);
           credentialOptions.add(new CredentialCallOption(new OAuthCredentialWriter(tokenProvider)));
         } else if (isUsingUserPasswordAuth) {
           // If the authFactory has already been used for a handshake, use the existing
