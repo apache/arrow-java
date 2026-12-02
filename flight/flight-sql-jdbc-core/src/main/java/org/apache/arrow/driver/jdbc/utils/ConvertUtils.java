@@ -81,6 +81,9 @@ public final class ConvertUtils {
                       .setLabel(field.getName());
 
               setOnColumnMetaDataBuilder(builder, field.getMetadata());
+              if (fieldType instanceof ArrowType.Struct) {
+                builder.setColumnClassName(Map.class.getName());
+              }
 
               builder.setType(
                   Common.AvaticaType.newBuilder()
