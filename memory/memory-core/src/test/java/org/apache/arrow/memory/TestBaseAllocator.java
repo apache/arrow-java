@@ -274,6 +274,26 @@ public class TestBaseAllocator {
   }
 
   @Test
+  public void testRetainOnReleasedBufferIsRejectedRepeatedly() throws Exception {
+    try (final RootAllocator rootAllocator = new RootAllocator(MAX_ALLOCATION)) {
+      final ArrowBuf arrowBuf = rootAllocator.buffer(512);
+      final ReferenceManager referenceManager = arrowBuf.getReferenceManager();
+      referenceManager.release();
+      assertEquals(0, arrowBuf.refCnt());
+
+      // Each retain on the released ledger has to be rejected, and has to leave the
+      // reference count at 0 so that ArrowBuf keeps refusing access to the freed memory.
+      assertThrows(IllegalArgumentException.class, referenceManager::retain);
+      assertEquals(0, arrowBuf.refCnt());
+      assertThrows(IllegalArgumentException.class, referenceManager::retain);
+      assertEquals(0, arrowBuf.refCnt());
+      assertThrows(IllegalArgumentException.class, () -> referenceManager.retain(2));
+      assertEquals(0, arrowBuf.refCnt());
+      assertThrows(IllegalStateException.class, () -> arrowBuf.setInt(0, 1));
+    }
+  }
+
+  @Test
   public void testRootAllocator_createChildAndUse() throws Exception {
     try (final RootAllocator rootAllocator = new RootAllocator(MAX_ALLOCATION)) {
       try (final BufferAllocator childAllocator =
