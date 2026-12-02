@@ -54,6 +54,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.arrow.driver.jdbc.utils.CoreMockedSqlProducers;
 import org.apache.arrow.driver.jdbc.utils.FallbackFlightSqlProducer;
+import org.apache.arrow.driver.jdbc.utils.MockFlightSqlProducer;
 import org.apache.arrow.driver.jdbc.utils.PartitionedFlightSqlProducer;
 import org.apache.arrow.flight.Action;
 import org.apache.arrow.flight.FlightConstants;
@@ -65,6 +66,7 @@ import org.apache.arrow.flight.FlightStatusCode;
 import org.apache.arrow.flight.Location;
 import org.apache.arrow.flight.Result;
 import org.apache.arrow.flight.Ticket;
+import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.IntVector;
@@ -79,14 +81,17 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class ResultSetTest {
   private static final Random RANDOM = new Random(10);
 
+  private static final MockFlightSqlProducer PRODUCER = CoreMockedSqlProducers.getLegacyProducer();
+
   @RegisterExtension
   public static final FlightServerTestExtension FLIGHT_SERVER_TEST_EXTENSION =
-      FlightServerTestExtension.createStandardTestExtension(
-          CoreMockedSqlProducers.getLegacyProducer());
+      FlightServerTestExtension.createStandardTestExtension(PRODUCER);
 
   private static Connection connection;
 
@@ -889,6 +894,59 @@ public class ResultSetTest {
         ++rowCount;
       }
       assertEquals(2, rowCount);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  public void testBatchMetadata(boolean withRows) throws Exception {
+    final Schema schema =
+        new Schema(Collections.singletonList(Field.nullable("id", Types.MinorType.INT.getType())));
+    final String query = withRows ? "select batch metadata" : "select empty batch metadata";
+    PRODUCER.addSelectQuery(
+        query,
+        schema,
+        List.of(
+            listener -> {
+              try (BufferAllocator allocator = new RootAllocator();
+                  VectorSchemaRoot data = VectorSchemaRoot.create(schema, allocator)) {
+                listener.start(data);
+                if (withRows) {
+                  IntVector ids = (IntVector) data.getVector(0);
+                  ids.setSafe(0, 10);
+                  ids.setSafe(1, 20);
+                  data.setRowCount(2);
+                  ArrowBuf metadata = allocator.buffer(1);
+                  metadata.writeByte(42);
+                  listener.putNext(metadata);
+                  data.setRowCount(1);
+                  listener.putNext();
+                }
+                ArrowBuf trailer = allocator.buffer(1);
+                trailer.writeByte(99);
+                listener.putMetadata(trailer);
+              } finally {
+                listener.completed();
+              }
+            }));
+    try (Statement statement = connection.createStatement();
+        ResultSet result = statement.executeQuery(query)) {
+      ArrowFlightJdbcFlightStreamResultSet flight =
+          result.unwrap(ArrowFlightJdbcFlightStreamResultSet.class);
+      if (withRows) {
+        assertTrue(result.next());
+        assertEquals(10, result.getInt(1));
+        byte[] first = flight.getLatestBatchMetadata();
+        assertArrayEquals(new byte[] {42}, first);
+        first[0] = 0;
+        assertTrue(result.next());
+        assertEquals(20, result.getInt(1));
+        assertArrayEquals(new byte[] {42}, flight.getLatestBatchMetadata());
+        assertTrue(result.next());
+        assertNull(flight.getLatestBatchMetadata());
+      }
+      assertFalse(result.next());
+      assertArrayEquals(new byte[] {99}, flight.getLatestBatchMetadata());
     }
   }
 
