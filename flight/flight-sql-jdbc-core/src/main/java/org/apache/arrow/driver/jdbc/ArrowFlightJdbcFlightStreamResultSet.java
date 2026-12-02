@@ -33,6 +33,7 @@ import org.apache.arrow.flight.CallStatus;
 import org.apache.arrow.flight.FlightInfo;
 import org.apache.arrow.flight.FlightRuntimeException;
 import org.apache.arrow.flight.FlightStream;
+import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.util.AutoCloseables;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.arrow.vector.types.pojo.Schema;
@@ -59,6 +60,7 @@ public final class ArrowFlightJdbcFlightStreamResultSet
   private VectorSchemaRootTransformer transformer;
   private VectorSchemaRoot currentVectorSchemaRoot;
 
+  private byte[] latestBatchMetadata;
   private Schema schema;
   private Integer id = null; // used for metadata result sets only
 
@@ -160,7 +162,14 @@ public final class ArrowFlightJdbcFlightStreamResultSet
   }
 
   private void populateDataForCurrentFlightStream() throws SQLException {
-    final VectorSchemaRoot originalRoot = currentEndpointData.getStream().getRoot();
+    final FlightStream stream = currentEndpointData.getStream();
+    final ArrowBuf metadata = stream.getLatestMetadata();
+    latestBatchMetadata =
+        metadata == null
+            ? null
+            : metadata.getBytesAsArray(
+                metadata.readerIndex(), Math.toIntExact(metadata.readableBytes()));
+    final VectorSchemaRoot originalRoot = stream.getRoot();
 
     if (transformer != null) {
       try {
@@ -178,6 +187,15 @@ public final class ArrowFlightJdbcFlightStreamResultSet
   /** Expose appMetadata associated with the underlying FlightInfo for this ResultSet. */
   public byte[] getAppMetadata() {
     return flightInfo.getAppMetadata();
+  }
+
+  /**
+   * Returns a copy of the application metadata from the most recent Flight data or metadata-only
+   * message consumed by this result set. Returns null if that message had no metadata or no message
+   * has been consumed. Trailing metadata remains available after next() returns false.
+   */
+  public byte[] getLatestBatchMetadata() {
+    return latestBatchMetadata == null ? null : latestBatchMetadata.clone();
   }
 
   @Override
