@@ -171,9 +171,6 @@ public class BufferLedger implements ValueWithKeyIncluded<BufferAllocator>, Refe
   @Override
   public void retain(int increment) {
     Preconditions.checkArgument(increment > 0, "retain(%s) argument is not positive", increment);
-    if (historicalLog != null) {
-      historicalLog.recordEvent("retain(%d)", increment);
-    }
     int originalReferenceCount;
     do {
       originalReferenceCount = BUF_REF_CNT_UPDATER.get(this);
@@ -181,9 +178,23 @@ public class BufferLedger implements ValueWithKeyIncluded<BufferAllocator>, Refe
       // that was already released, which lets the next retain() succeed and lets
       // ArrowBuf's reference count check pass for memory that has already been freed.
       Preconditions.checkArgument(
-          originalReferenceCount > 0, "retain() on a ledger with no remaining references");
+          originalReferenceCount > 0,
+          "retain(%s) on a ledger with reference count %s",
+          increment,
+          originalReferenceCount);
+      // A count that wraps negative can never be released back to 0, so the memory would leak.
+      Preconditions.checkArgument(
+          increment <= Integer.MAX_VALUE - originalReferenceCount,
+          "retain(%s) would overflow reference count %s",
+          increment,
+          originalReferenceCount);
     } while (!BUF_REF_CNT_UPDATER.compareAndSet(
         this, originalReferenceCount, originalReferenceCount + increment));
+    // Record only retains that took effect, so that a rejected retain on a released ledger
+    // does not show up in the history as if it had revived the ledger.
+    if (historicalLog != null) {
+      historicalLog.recordEvent("retain(%d)", increment);
+    }
   }
 
   /**
