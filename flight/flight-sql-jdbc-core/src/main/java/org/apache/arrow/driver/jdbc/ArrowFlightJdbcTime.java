@@ -28,6 +28,7 @@ import org.apache.arrow.util.VisibleForTesting;
  */
 public class ArrowFlightJdbcTime extends Time {
   private static final int NANOS_PER_SECOND = 1_000_000_000;
+  private static final int NANOS_PER_MILLI = 1_000_000;
 
   // Fraction of the second in nanoseconds. java.sql.Time itself only holds milliseconds.
   private final int nanos;
@@ -45,22 +46,31 @@ public class ArrowFlightJdbcTime extends Time {
    * Constructs this object based on epoch millis and the full fraction of the second.
    *
    * @param milliseconds milliseconds representing Time.
-   * @param nanos fraction of the second in nanoseconds, including the millisecond part.
+   * @param nanos fraction of the second in nanoseconds, including the millisecond part. Its
+   *     millisecond part must be the same as the one of {@code milliseconds}.
+   * @throws IllegalArgumentException if {@code nanos} is out of range, or if its millisecond part
+   *     differs from the one of {@code milliseconds}.
    */
   public ArrowFlightJdbcTime(final long milliseconds, final int nanos) {
     super(milliseconds);
     if (nanos < 0 || nanos >= NANOS_PER_SECOND) {
       throw new IllegalArgumentException("nanos must be between 0 and 999999999: " + nanos);
     }
+    if (Math.floorMod(milliseconds, 1000L) != nanos / NANOS_PER_MILLI) {
+      throw new IllegalArgumentException(
+          "nanos ("
+              + nanos
+              + ") must have the same millisecond part as milliseconds ("
+              + milliseconds
+              + ")");
+    }
     this.nanos = nanos;
   }
 
   @VisibleForTesting
   ArrowFlightJdbcTime(final LocalTime time) {
-    // Although the constructor is deprecated, this is the exact same code as
-    // Time#valueOf(LocalTime)
-    super(time.getHour(), time.getMinute(), time.getSecond());
-    nanos = time.getNano();
+    // Time#valueOf(LocalTime) drops the fraction of the second, so the milliseconds are added back
+    this(Time.valueOf(time).getTime() + time.getNano() / NANOS_PER_MILLI, time.getNano());
   }
 
   /** Returns the time with the full fraction of the second, not only whole seconds. */

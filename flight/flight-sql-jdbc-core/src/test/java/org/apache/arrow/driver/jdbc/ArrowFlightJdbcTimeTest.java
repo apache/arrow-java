@@ -115,6 +115,30 @@ public class ArrowFlightJdbcTimeTest {
   }
 
   @Test
+  public void testMillisAndNanosMustAgree() {
+    long millis = new ArrowFlightJdbcTime(LocalTime.of(hour, minute, second)).getTime() + 500;
+    // .500 in the milliseconds, but .123456789 in the nanos
+    assertThrows(
+        IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(millis, 123_456_789));
+    assertThrows(IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(millis, 0));
+
+    // before the epoch, the millisecond part is still counted from the start of the second
+    ArrowFlightJdbcTime beforeEpoch = new ArrowFlightJdbcTime(-1L, 999_000_001);
+    assertThat(beforeEpoch.getTime(), is(-1L));
+    assertThat(beforeEpoch.toLocalTime().getNano(), is(999_000_001));
+    assertThrows(IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(-1L, 1_000_000));
+  }
+
+  @Test
+  public void testAllViewsOfTheFractionAgree() {
+    LocalTime localTime = LocalTime.of(hour, minute, second, 123_456_789);
+    ArrowFlightJdbcTime time = new ArrowFlightJdbcTime(localTime);
+    assertThat(Math.floorMod(time.getTime(), 1000L), is(123L));
+    assertThat(time.toString(), is("05:06:07.123456789"));
+    assertThat(time.toLocalTime(), is(localTime));
+  }
+
+  @Test
   public void testEquality() {
     // tests #equals and #hashCode for coverage checks
     LocalTime dateTime = LocalTime.of(hour, minute, second, (int) TimeUnit.MILLISECONDS.toNanos(1));
