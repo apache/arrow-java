@@ -42,11 +42,13 @@ import java.sql.SQLDataException;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.sql.Statement;
+import java.sql.Struct;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
@@ -72,9 +74,11 @@ import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.IntVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
+import org.apache.arrow.vector.complex.StructVector;
 import org.apache.arrow.vector.types.Types;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
+import org.apache.arrow.vector.types.pojo.FieldType;
 import org.apache.arrow.vector.types.pojo.Schema;
 import org.apache.arrow.vector.util.UuidUtility;
 import org.junit.jupiter.api.AfterAll;
@@ -110,6 +114,34 @@ public class ResultSetTest {
     while (resultSet.next()) {
       // TODO: implement resultSet.last()
       // Pass to the next until resultSet is done
+    }
+  }
+
+  @Test
+  public void testStructMetadataAndObjectAccess() throws SQLException {
+    Field child = Field.nullable("count", new ArrowType.Int(32, true));
+    Field field = new Field("value", FieldType.nullable(ArrowType.Struct.INSTANCE), List.of(child));
+    try (BufferAllocator allocator = new RootAllocator();
+        VectorSchemaRoot root = VectorSchemaRoot.create(new Schema(List.of(field)), allocator)) {
+      root.allocateNew();
+      StructVector values = (StructVector) root.getVector("value");
+      values.getChild("count", IntVector.class).setSafe(0, 12);
+      values.setIndexDefined(0);
+      values.setNull(1);
+      root.setRowCount(2);
+      try (ResultSet result = ArrowFlightJdbcVectorSchemaRootResultSet.fromVectorSchemaRoot(root)) {
+        ResultSetMetaData metadata = result.getMetaData();
+        assertEquals(java.sql.Types.STRUCT, metadata.getColumnType(1));
+        assertEquals("STRUCT", metadata.getColumnTypeName(1));
+        assertEquals(Map.class.getName(), metadata.getColumnClassName(1));
+        assertTrue(result.next());
+        assertEquals(Map.of("count", 12), result.getObject("value"));
+        assertEquals(Map.of("count", 12), result.getObject(1, Map.class));
+        assertArrayEquals(new Object[] {12}, result.getObject(1, Struct.class).getAttributes());
+        assertTrue(result.next());
+        assertNull(result.getObject(1, Struct.class));
+        assertTrue(result.wasNull());
+      }
     }
   }
 

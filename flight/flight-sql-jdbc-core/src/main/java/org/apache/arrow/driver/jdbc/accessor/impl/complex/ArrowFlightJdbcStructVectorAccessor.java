@@ -16,6 +16,7 @@
  */
 package org.apache.arrow.driver.jdbc.accessor.impl.complex;
 
+import java.sql.SQLException;
 import java.sql.Struct;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +52,14 @@ public class ArrowFlightJdbcStructVectorAccessor extends ArrowFlightJdbcAccessor
     this.wasNullConsumer.setWasNull(this.wasNull);
 
     return object;
+  }
+
+  @Override
+  public <T> T getObject(Class<T> type) throws SQLException {
+    if (type == Struct.class) {
+      return type.cast(getStruct());
+    }
+    return super.getObject(type);
   }
 
   @Override
