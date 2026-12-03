@@ -30,6 +30,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.Calendar;
 import java.util.Objects;
@@ -41,6 +42,7 @@ import org.apache.arrow.driver.jdbc.accessor.impl.text.ArrowFlightJdbcVarCharVec
 import org.apache.arrow.driver.jdbc.utils.AccessorTestUtils;
 import org.apache.arrow.driver.jdbc.utils.RootAllocatorTestExtension;
 import org.apache.arrow.vector.TimeStampMicroVector;
+import org.apache.arrow.vector.TimeStampMilliTZVector;
 import org.apache.arrow.vector.TimeStampMilliVector;
 import org.apache.arrow.vector.TimeStampNanoVector;
 import org.apache.arrow.vector.TimeStampSecVector;
@@ -50,10 +52,12 @@ import org.apache.arrow.vector.util.Text;
 import org.hamcrest.CoreMatchers;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class ArrowFlightJdbcTimeStampVectorAccessorTest {
 
@@ -486,5 +490,77 @@ public class ArrowFlightJdbcTimeStampVectorAccessorTest {
             assertThat(accessor.wasNull(), is(false));
           });
     }
+  }
+
+  private static final Instant INSTANT = Instant.parse("2024-03-15T09:00:00Z");
+
+  private static TimeStampMilliTZVector createTimeStampMilliTZVector(String timeZone) {
+    TimeStampMilliTZVector vector =
+        new TimeStampMilliTZVector("", rootAllocatorTestExtension.getRootAllocator(), timeZone);
+    vector.allocateNew(1);
+    vector.setSafe(0, INSTANT.toEpochMilli());
+    vector.setValueCount(1);
+    return vector;
+  }
+
+  /** Time zones given as an offset from UTC, as the Arrow format allows, and that offset. */
+  public static Stream<Arguments> offsetTimeZones() {
+    return Stream.of(
+        Arguments.of("+03:00", ZoneOffset.ofHours(3)),
+        Arguments.of("-05:30", ZoneOffset.ofHoursMinutes(-5, -30)),
+        Arguments.of("+0300", ZoneOffset.ofHours(3)),
+        Arguments.of("UTC+3", ZoneOffset.ofHours(3)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("offsetTimeZones")
+  public void testShouldApplyOffsetTimeZoneOfVector(String timeZone, ZoneOffset offset)
+      throws Exception {
+    vector = createTimeStampMilliTZVector(timeZone);
+    ArrowFlightJdbcTimeStampVectorAccessor accessor = accessorSupplier.supply(vector, () -> 0);
+    LocalDateTime localDateTime = LocalDateTime.ofInstant(INSTANT, offset);
+
+    assertThat(accessor.getObject(LocalDateTime.class), is(localDateTime));
+    assertThat(accessor.getObject(Instant.class), is(INSTANT));
+    assertThat(accessor.getObject(OffsetDateTime.class), is(INSTANT.atOffset(offset)));
+    assertThat(accessor.getTimestamp(null), is(Timestamp.valueOf(localDateTime)));
+  }
+
+  @Test
+  public void testShouldReadVectorWithEmptyTimeZoneAsVectorWithoutTimeZone() throws Exception {
+    // The Arrow format treats an empty time zone like an unset one
+    vector = createTimeStampMilliTZVector("");
+    ArrowFlightJdbcTimeStampVectorAccessor accessor = accessorSupplier.supply(vector, () -> 0);
+    Calendar calendar = Calendar.getInstance(TimeZone.getTimeZone(AMERICA_SAO_PAULO));
+
+    try (TimeStampMilliVector withoutTimeZone =
+        new TimeStampMilliVector("", rootAllocatorTestExtension.getRootAllocator())) {
+      withoutTimeZone.allocateNew(1);
+      withoutTimeZone.setSafe(0, INSTANT.toEpochMilli());
+      withoutTimeZone.setValueCount(1);
+      ArrowFlightJdbcTimeStampVectorAccessor expected =
+          accessorSupplier.supply(withoutTimeZone, () -> 0);
+
+      assertThat(
+          accessor.getObject(LocalDateTime.class), is(expected.getObject(LocalDateTime.class)));
+      assertThat(accessor.getTimestamp(null), is(expected.getTimestamp(null)));
+      assertThat(accessor.getTimestamp(calendar), is(expected.getTimestamp(calendar)));
+      assertThat(accessor.getDate(calendar), is(expected.getDate(calendar)));
+      assertThat(accessor.getTime(calendar), is(expected.getTime(calendar)));
+    }
+    assertThrows(SQLException.class, () -> accessor.getObject(Instant.class));
+    assertThrows(SQLException.class, () -> accessor.getObject(OffsetDateTime.class));
+    assertThrows(SQLException.class, () -> accessor.getObject(ZonedDateTime.class));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Not/AZone", "utc"})
+  public void testShouldReadVectorWithUnknownTimeZoneAsGmt(String timeZone) throws Exception {
+    vector = createTimeStampMilliTZVector(timeZone);
+    ArrowFlightJdbcTimeStampVectorAccessor accessor = accessorSupplier.supply(vector, () -> 0);
+
+    assertThat(
+        accessor.getObject(LocalDateTime.class), is(LocalDateTime.parse("2024-03-15T09:00")));
+    assertThat(accessor.getObject(Instant.class), is(INSTANT));
   }
 }
