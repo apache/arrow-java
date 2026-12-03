@@ -20,8 +20,9 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -93,15 +94,20 @@ public class JniLoader {
 
     final String libraryToLoad = name + "/" + getNormalizedArch() + "/" + libraryName;
     try {
+      // Owner-only via Files.createTempFile, and written in place: Files.copy with
+      // REPLACE_EXISTING deletes the file and recreates it with the process umask.
       File temp =
-          File.createTempFile("jnilib-", ".tmp", new File(System.getProperty("java.io.tmpdir")));
+          Files.createTempFile(Paths.get(System.getProperty("java.io.tmpdir")), "jnilib-", ".tmp")
+              .toFile();
       temp.deleteOnExit();
       try (final InputStream is =
           JniWrapper.class.getClassLoader().getResourceAsStream(libraryToLoad)) {
         if (is == null) {
           throw new FileNotFoundException(libraryToLoad);
         }
-        Files.copy(is, temp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        try (OutputStream os = Files.newOutputStream(temp.toPath())) {
+          is.transferTo(os);
+        }
         System.load(temp.getAbsolutePath());
       }
     } catch (IOException e) {

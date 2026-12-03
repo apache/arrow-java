@@ -16,13 +16,12 @@
  */
 package org.apache.arrow.gandiva.evaluator;
 
-import static java.util.UUID.randomUUID;
-
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.Paths;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -96,25 +95,19 @@ class JniLoader {
       if (is == null) {
         throw new GandivaException(libraryToLoad + " was not found inside JAR.");
       } else {
-        Files.copy(is, temp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        try (OutputStream os = Files.newOutputStream(temp.toPath())) {
+          is.transferTo(os);
+        }
       }
     }
     return temp;
   }
 
-  private static File setupFile(String tmpDir, String libraryToLoad)
-      throws IOException, GandivaException {
+  private static File setupFile(String tmpDir, String libraryToLoad) throws IOException {
     // accommodate multiple processes running with gandiva jar.
-    // length should be ok since uuid is only 36 characters.
-    final String randomizeFileName = libraryToLoad + randomUUID();
-    final File temp = new File(tmpDir, randomizeFileName);
-    if (temp.exists() && !temp.delete()) {
-      throw new GandivaException(
-          "File: " + temp.getAbsolutePath() + " already exists and cannot be removed.");
-    }
-    if (!temp.createNewFile()) {
-      throw new GandivaException("File: " + temp.getAbsolutePath() + " could not be created.");
-    }
+    // Files.createTempFile picks a name that is not in use and restricts the new file to the
+    // owner where the platform supports it.
+    final File temp = Files.createTempFile(Paths.get(tmpDir), libraryToLoad, null).toFile();
     temp.deleteOnExit();
     return temp;
   }

@@ -20,8 +20,9 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.Paths;
 import java.util.Locale;
 
 /** Helper class for JNI related operations. */
@@ -62,13 +63,17 @@ class OrcJniUtils {
 
   private static File moveFileFromJarToTemp(
       final String tmpDir, String libraryToLoad, String libraryName) throws IOException {
-    final File temp = File.createTempFile(tmpDir, libraryName);
+    // Owner-only via Files.createTempFile, and written in place: Files.copy with
+    // REPLACE_EXISTING deletes the file and recreates it with the process umask.
+    final File temp = Files.createTempFile(Paths.get(tmpDir), libraryName, null).toFile();
     try (final InputStream is =
         OrcReaderJniWrapper.class.getClassLoader().getResourceAsStream(libraryToLoad)) {
       if (is == null) {
         throw new FileNotFoundException(libraryToLoad);
       } else {
-        Files.copy(is, temp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        try (OutputStream os = Files.newOutputStream(temp.toPath())) {
+          is.transferTo(os);
+        }
       }
     }
     return temp;
