@@ -229,15 +229,8 @@ can instead be configured per connection with the following properties.
 They are only used when ``useProxy`` is enabled, in which case they
 take precedence over the JVM proxy settings. They also apply to the
 requests sent to the OAuth token endpoint, which are sent through the
-proxy unless the token endpoint host matches ``nonProxyHosts``.
-
-.. note::
-
-   Proxy authentication is not supported for the requests sent to the
-   OAuth token endpoint: ``proxyUser`` and ``proxyPassword`` are only used
-   for the connection to the Flight SQL server, and the token requests are
-   sent through the proxy without credentials. The proxy must therefore
-   allow unauthenticated access to the token endpoint.
+proxy, authenticating with ``proxyUser`` and ``proxyPassword`` if set,
+unless the token endpoint host matches ``nonProxyHosts``.
 
 .. list-table::
    :header-rows: 1

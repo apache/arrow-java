@@ -116,9 +116,6 @@ public abstract class AbstractOAuthTokenProvider implements OAuthTokenProvider {
   /**
    * Sends the token request, honoring the configured {@link ProxyDetector} if any.
    *
-   * <p>The request is sent through the proxy with {@link HTTPRequest#setProxy(Proxy)}, which does
-   * not support proxy authentication: the proxy user and password are not used.
-   *
    * @param httpRequest the HTTP request to send to the authorization server
    * @return the HTTP response
    * @throws IOException if the request cannot be sent
@@ -139,8 +136,11 @@ public abstract class AbstractOAuthTokenProvider implements OAuthTokenProvider {
     }
 
     final HttpConnectProxiedSocketAddress httpProxy = (HttpConnectProxiedSocketAddress) proxied;
-    httpRequest.setProxy(new Proxy(Proxy.Type.HTTP, httpProxy.getProxyAddress()));
-    return httpRequest.send();
+    return httpRequest.send(
+        new ProxyHttpRequestSender(
+            (InetSocketAddress) httpProxy.getProxyAddress(),
+            httpProxy.getUsername(),
+            httpProxy.getPassword()));
   }
 
   /**
