@@ -127,9 +127,12 @@ public class ArrowFlightJdbcVectorSchemaRootResultSet extends AvaticaResultSet {
     ColumnMetaData metaData = columnMetaDataList.get(columnIndex - 1);
     if (metaData.type.id == Types.TIMESTAMP_WITH_TIMEZONE) {
       return accessor.getTimestamp(localCalendar);
-    } else {
-      return AvaticaSite.get(accessor, metaData.type.id, true, localCalendar);
     }
+    if (metaData.type.id == Types.STRUCT) {
+      // Keep named field access for callers of the untyped getObject.
+      return accessor.getObject();
+    }
+    return AvaticaSite.get(accessor, metaData.type.id, true, localCalendar);
   }
 
   @Override
