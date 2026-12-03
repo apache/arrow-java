@@ -29,6 +29,7 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.Calendar;
 import java.util.stream.Stream;
+import org.apache.arrow.driver.jdbc.accessor.impl.calendar.ArrowFlightJdbcTimeStampVectorAccessor;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.FieldVector;
@@ -44,6 +45,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Tests for {@link TimestampAvaticaParameterConverter}. */
 public class TimestampAvaticaParameterConverterTest {
@@ -194,6 +197,39 @@ public class TimestampAvaticaParameterConverterTest {
       assertThrows(
           UnsupportedOperationException.class,
           () -> bind(TimeUnit.MICROSECOND, null, objectValue(value)));
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("units")
+  public void testBindToVectorWithEmptyTimeZone(TimeUnit unit, long unitsPerSecond, long fraction) {
+    // The Arrow format treats an empty time zone like an unset one
+    assertEquals(
+        EPOCH_SECOND * unitsPerSecond + fraction, bind(unit, "", objectValue(LOCAL_DATE_TIME)));
+    assertThrows(
+        UnsupportedOperationException.class,
+        () -> bind(unit, "", objectValue(LOCAL_DATE_TIME.toInstant(ZoneOffset.UTC))));
+  }
+
+  @ParameterizedTest
+  @NullSource
+  @ValueSource(strings = {"", "UTC", NEW_YORK, "EST", "+03:00", "-05:30", "+0300", "UTC+3"})
+  public void testBoundLocalDateTimeReadsBackUnchanged(String timeZone) throws Exception {
+    LocalDateTime localDateTime = LocalDateTime.parse("2024-03-15T12:34:56");
+    for (TimeUnit unit : TimeUnit.values()) {
+      ArrowType.Timestamp type = new ArrowType.Timestamp(unit, timeZone);
+      try (FieldVector vector =
+          FieldType.nullable(type).createNewSingleVector("", allocator, null)) {
+        assertTrue(
+            new TimestampAvaticaParameterConverter(type)
+                .bindParameter(vector, objectValue(localDateTime), 0));
+        vector.setValueCount(1);
+        ArrowFlightJdbcTimeStampVectorAccessor accessor =
+            new ArrowFlightJdbcTimeStampVectorAccessor(
+                (TimeStampVector) vector, () -> 0, (boolean wasNull) -> {});
+
+        assertEquals(localDateTime, accessor.getObject(LocalDateTime.class), unit.toString());
+      }
     }
   }
 
