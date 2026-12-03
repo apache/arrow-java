@@ -20,7 +20,9 @@ import static org.apache.arrow.driver.jdbc.accessor.impl.numeric.ArrowFlightJdbc
 import static org.apache.arrow.driver.jdbc.accessor.impl.numeric.ArrowFlightJdbcNumericGetter.createGetter;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.sql.SQLException;
 import java.util.function.IntSupplier;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessor;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessorFactory;
@@ -161,25 +163,43 @@ public class ArrowFlightJdbcBaseIntVectorAccessor extends ArrowFlightJdbcAccesso
 
   @Override
   public float getFloat() {
-    return (float) getLong();
+    final long value = getLong();
+    return exceedsLongRange(value)
+        ? new BigDecimal(Long.toUnsignedString(value)).floatValue()
+        : (float) value;
   }
 
   @Override
   public double getDouble() {
-    return (double) getLong();
+    final long value = getLong();
+    return exceedsLongRange(value)
+        ? new BigDecimal(Long.toUnsignedString(value)).doubleValue()
+        : (double) value;
   }
 
   @Override
   public BigDecimal getBigDecimal() {
-    final BigDecimal value = BigDecimal.valueOf(getLong());
-    return this.wasNull ? null : value;
+    final long value = getLong();
+    if (this.wasNull) {
+      return null;
+    }
+    return exceedsLongRange(value)
+        ? new BigDecimal(Long.toUnsignedString(value))
+        : BigDecimal.valueOf(value);
   }
 
   @Override
   public BigDecimal getBigDecimal(int scale) {
-    final BigDecimal value =
-        BigDecimal.valueOf(this.getDouble()).setScale(scale, RoundingMode.HALF_UP);
-    return this.wasNull ? null : value;
+    final BigDecimal value = getBigDecimal();
+    return value == null ? null : value.setScale(scale, RoundingMode.HALF_UP);
+  }
+
+  /**
+   * Whether {@code value} is a UInt64 above {@link Long#MAX_VALUE}. Narrower unsigned values are
+   * zero-extended by the getter, so only UInt64 can have a negative {@code long} representation.
+   */
+  private boolean exceedsLongRange(long value) {
+    return isUnsigned && value < 0;
   }
 
   @Override
@@ -206,6 +226,15 @@ public class ArrowFlightJdbcBaseIntVectorAccessor extends ArrowFlightJdbcAccesso
         throw new IllegalStateException("No valid MinorType was provided.");
     }
     return wasNull ? null : number;
+  }
+
+  @Override
+  public <T> T getObject(final Class<T> type) throws SQLException {
+    if (type == BigInteger.class) {
+      final BigDecimal value = getBigDecimal();
+      return value == null ? null : type.cast(value.toBigInteger());
+    }
+    return super.getObject(type);
   }
 
   @Override

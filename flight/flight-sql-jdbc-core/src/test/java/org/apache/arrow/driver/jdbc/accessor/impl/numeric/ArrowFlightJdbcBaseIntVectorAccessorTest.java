@@ -18,6 +18,8 @@ package org.apache.arrow.driver.jdbc.accessor.impl.numeric;
 
 import static org.hamcrest.CoreMatchers.equalTo;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessorFactory;
@@ -116,6 +118,48 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
     this.vector = vectorSupplier.get();
   }
 
+  /**
+   * The value stored at {@code row}, read from the vector itself; unsigned values stay positive.
+   */
+  private BigDecimal exactValue(int row) {
+    return vector instanceof UInt8Vector
+        ? new BigDecimal(((UInt8Vector) vector).getObjectNoOverflow(row))
+        : BigDecimal.valueOf(vector.getValueAsLong(row));
+  }
+
+  @ParameterizedTest
+  @MethodSource("data")
+  public void testShouldGetBigDecimalMethodFromBaseIntVector(Supplier<BaseIntVector> vectorSupplier)
+      throws Exception {
+    setup(vectorSupplier);
+    accessorIterator.assertAccessorGetter(
+        vector,
+        ArrowFlightJdbcBaseIntVectorAccessor::getBigDecimal,
+        (accessor, currentRow) -> equalTo(exactValue(currentRow)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("data")
+  public void testShouldGetStringMethodFromBaseIntVector(Supplier<BaseIntVector> vectorSupplier)
+      throws Exception {
+    setup(vectorSupplier);
+    accessorIterator.assertAccessorGetter(
+        vector,
+        ArrowFlightJdbcBaseIntVectorAccessor::getString,
+        (accessor, currentRow) -> equalTo(exactValue(currentRow).toPlainString()));
+  }
+
+  @ParameterizedTest
+  @MethodSource("data")
+  public void testShouldGetBigIntegerFromBaseIntVector(Supplier<BaseIntVector> vectorSupplier)
+      throws Exception {
+    setup(vectorSupplier);
+    accessorIterator.assertAccessorGetter(
+        vector,
+        accessor -> accessor.getObject(BigInteger.class),
+        (accessor, currentRow) -> equalTo(exactValue(currentRow).toBigIntegerExact()));
+  }
+
   @AfterEach
   public void tearDown() {
     this.vector.close();
@@ -129,7 +173,7 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
     accessorIterator.assertAccessorGetter(
         vector,
         ArrowFlightJdbcBaseIntVectorAccessor::getByte,
-        (accessor, currentRow) -> equalTo((byte) accessor.getLong()));
+        (accessor, currentRow) -> equalTo(exactValue(currentRow).byteValue()));
   }
 
   @ParameterizedTest
@@ -140,7 +184,7 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
     accessorIterator.assertAccessorGetter(
         vector,
         ArrowFlightJdbcBaseIntVectorAccessor::getShort,
-        (accessor, currentRow) -> equalTo((short) accessor.getLong()));
+        (accessor, currentRow) -> equalTo(exactValue(currentRow).shortValue()));
   }
 
   @ParameterizedTest
@@ -151,7 +195,18 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
     accessorIterator.assertAccessorGetter(
         vector,
         ArrowFlightJdbcBaseIntVectorAccessor::getInt,
-        (accessor, currentRow) -> equalTo((int) accessor.getLong()));
+        (accessor, currentRow) -> equalTo(exactValue(currentRow).intValue()));
+  }
+
+  @ParameterizedTest
+  @MethodSource("data")
+  public void testShouldConvertToLongMethodFromBaseIntVector(Supplier<BaseIntVector> vectorSupplier)
+      throws Exception {
+    setup(vectorSupplier);
+    accessorIterator.assertAccessorGetter(
+        vector,
+        ArrowFlightJdbcBaseIntVectorAccessor::getLong,
+        (accessor, currentRow) -> equalTo(exactValue(currentRow).longValue()));
   }
 
   @ParameterizedTest
@@ -162,7 +217,7 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
     accessorIterator.assertAccessorGetter(
         vector,
         ArrowFlightJdbcBaseIntVectorAccessor::getFloat,
-        (accessor, currentRow) -> equalTo((float) accessor.getLong()));
+        (accessor, currentRow) -> equalTo(exactValue(currentRow).floatValue()));
   }
 
   @ParameterizedTest
@@ -173,7 +228,7 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
     accessorIterator.assertAccessorGetter(
         vector,
         ArrowFlightJdbcBaseIntVectorAccessor::getDouble,
-        (accessor, currentRow) -> equalTo((double) accessor.getLong()));
+        (accessor, currentRow) -> equalTo(exactValue(currentRow).doubleValue()));
   }
 
   @ParameterizedTest

@@ -89,7 +89,7 @@ class ArrowFlightJdbcNumericGetter {
       vector.get(index, nullableUInt1Holder);
 
       holder.isSet = nullableUInt1Holder.isSet;
-      holder.value = nullableUInt1Holder.value;
+      holder.value = Byte.toUnsignedLong(nullableUInt1Holder.value);
     };
   }
 
@@ -121,7 +121,7 @@ class ArrowFlightJdbcNumericGetter {
       vector.get(index, nullableUInt4Holder);
 
       holder.isSet = nullableUInt4Holder.isSet;
-      holder.value = nullableUInt4Holder.value;
+      holder.value = Integer.toUnsignedLong(nullableUInt4Holder.value);
     };
   }
 
