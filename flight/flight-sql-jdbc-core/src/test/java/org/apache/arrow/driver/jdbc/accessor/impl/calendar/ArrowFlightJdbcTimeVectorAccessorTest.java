@@ -25,6 +25,9 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.temporal.ChronoField;
+import java.time.temporal.ChronoUnit;
 import java.util.Calendar;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
@@ -43,6 +46,7 @@ import org.apache.arrow.vector.VarCharVector;
 import org.apache.arrow.vector.util.Text;
 import org.hamcrest.CoreMatchers;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -245,8 +249,8 @@ public class ArrowFlightJdbcTimeVectorAccessorTest {
         (accessor, currentRow) -> {
           final TimeZone defaultTz = TimeZone.getDefault();
           try {
-            final String string =
-                accessor.getString(); // Should always be UTC as no calendar is provided
+            // Wall-clock time in the default time zone, as no calendar is provided
+            final String string = accessor.getString();
 
             // Validate with UTC
             Time time = accessor.getTime(null);
@@ -263,6 +267,114 @@ public class ArrowFlightJdbcTimeVectorAccessorTest {
             TimeZone.setDefault(defaultTz);
           }
         });
+  }
+
+  @Test
+  public void testGetTimeWithCalendarInNonUtcDefaultZone() throws Exception {
+    // 12:34:56.789 = 45_296_789 ms of the day
+    final int millisOfDay = (int) (LocalTime.parse("12:34:56.789").toNanoOfDay() / 1_000_000);
+    try (TimeMilliVector milliVector =
+        new TimeMilliVector("", rootAllocatorTestExtension.getRootAllocator())) {
+      milliVector.setSafe(0, millisOfDay);
+      milliVector.setValueCount(1);
+      this.vector = milliVector;
+
+      final TimeZone defaultTz = TimeZone.getDefault();
+      try {
+        TimeZone.setDefault(TimeZone.getTimeZone("Europe/Berlin")); // UTC+1 on 1970-01-01
+        ArrowFlightJdbcTimeVectorAccessor accessor = accessorSupplier.supply(vector, () -> 0);
+        Calendar vancouver = Calendar.getInstance(TimeZone.getTimeZone(AMERICA_VANCOUVER)); // UTC-8
+
+        // JDBC: the calendar's zone gives the wall-clock time its instant.
+        // 12:34:56.789 in Vancouver = 20:34:56.789 UTC = 74_096_789 epoch ms.
+        // The old code also added the default zone's offset and gave 77_696_789 (21:34:56.789
+        // UTC).
+        assertThat(accessor.getTime(vancouver).getTime(), is(74_096_789L));
+        assertThat(accessor.getTimestamp(vancouver).getTime(), is(74_096_789L));
+
+        // With no calendar, the default zone is used: 12:34:56.789 in Berlin = 11:34:56.789 UTC.
+        // The old code returned the raw 45_296_789, which prints as 13:34:56.789 in Berlin.
+        assertThat(accessor.getTime(null).getTime(), is(41_696_789L));
+        assertThat(accessor.getTime(null).toString(), is("12:34:56.789"));
+      } finally {
+        TimeZone.setDefault(defaultTz);
+      }
+    }
+  }
+
+  @Test
+  public void testShouldKeepMicrosecondsInAnyDefaultTimeZone() throws Exception {
+    try (TimeMicroVector microVector =
+        new TimeMicroVector("", rootAllocatorTestExtension.getRootAllocator())) {
+      microVector.setSafe(0, LocalTime.parse("12:34:56.123456").toNanoOfDay() / 1_000);
+      microVector.setSafe(1, LocalTime.parse("23:59:59.999999").toNanoOfDay() / 1_000);
+      microVector.setValueCount(2);
+      this.vector = microVector;
+
+      assertWallClockTime(0, "12:34:56.123456");
+      assertWallClockTime(1, "23:59:59.999999");
+    }
+  }
+
+  @Test
+  public void testShouldKeepNanosecondsInAnyDefaultTimeZone() throws Exception {
+    try (TimeNanoVector nanoVector =
+        new TimeNanoVector("", rootAllocatorTestExtension.getRootAllocator())) {
+      nanoVector.setSafe(0, LocalTime.parse("12:34:56.123456789").toNanoOfDay());
+      nanoVector.setSafe(1, LocalTime.parse("00:00:00.000000001").toNanoOfDay());
+      nanoVector.setValueCount(2);
+      this.vector = nanoVector;
+
+      assertWallClockTime(0, "12:34:56.123456789");
+      assertWallClockTime(1, "00:00:00.000000001");
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("data")
+  public void testShouldGetObjectWithLocalTimeClassReturnNull(
+      Supplier<BaseFixedWidthVector> vectorSupplier) throws Exception {
+    setup(vectorSupplier);
+    vector.setNull(0);
+    ArrowFlightJdbcTimeVectorAccessor accessor = accessorSupplier.supply(vector, () -> 0);
+    assertThat(accessor.getObject(LocalTime.class), CoreMatchers.equalTo(null));
+    assertThat(accessor.wasNull(), is(true));
+  }
+
+  private void assertWallClockTime(int row, String expected) throws Exception {
+    final LocalTime expectedLocalTime = LocalTime.parse(expected);
+    final TimeZone defaultTz = TimeZone.getDefault();
+    try {
+      for (String zone : new String[] {"UTC", "Europe/Berlin", AMERICA_VANCOUVER, "Asia/Kolkata"}) {
+        TimeZone.setDefault(TimeZone.getTimeZone(zone));
+        ArrowFlightJdbcTimeVectorAccessor accessor = accessorSupplier.supply(vector, () -> row);
+
+        assertThat(zone, accessor.getString(), is(expected));
+        assertThat(zone, accessor.getObject(LocalTime.class), is(expectedLocalTime));
+        assertThat(zone, accessor.getObject().toString(), is(expected));
+
+        final Time time = accessor.getTime(null);
+        assertThat(zone, time.toString(), is(expected));
+        assertThat(zone, time.toLocalTime(), is(expectedLocalTime));
+        // java.sql.Time itself is limited to milliseconds
+        assertThat(
+            zone,
+            new Time(time.getTime()).toLocalTime(),
+            is(expectedLocalTime.truncatedTo(ChronoUnit.SECONDS)));
+        assertThat(
+            zone,
+            Math.floorMod(time.getTime(), 1000L),
+            is((long) expectedLocalTime.get(ChronoField.MILLI_OF_SECOND)));
+
+        assertThat(
+            zone,
+            accessor.getTimestamp(null).toLocalDateTime().toLocalTime(),
+            is(expectedLocalTime));
+        assertThat(accessor.wasNull(), is(false));
+      }
+    } finally {
+      TimeZone.setDefault(defaultTz);
+    }
   }
 
   private void assertGetStringIsConsistentWithVarCharAccessor(Calendar calendar) throws Exception {

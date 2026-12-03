@@ -23,14 +23,15 @@ import static org.apache.arrow.driver.jdbc.accessor.impl.calendar.ArrowFlightJdb
 import java.sql.SQLException;
 import java.sql.Time;
 import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.Calendar;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntSupplier;
 import org.apache.arrow.driver.jdbc.ArrowFlightJdbcTime;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessor;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessorFactory;
-import org.apache.arrow.driver.jdbc.utils.DateTimeUtils;
 import org.apache.arrow.vector.TimeMicroVector;
 import org.apache.arrow.vector.TimeMilliVector;
 import org.apache.arrow.vector.TimeNanoVector;
@@ -46,6 +47,8 @@ public class ArrowFlightJdbcTimeVectorAccessor extends ArrowFlightJdbcAccessor {
   private final Getter getter;
   private final TimeUnit timeUnit;
   private final Holder holder;
+
+  private static final long NANOS_PER_DAY = TimeUnit.DAYS.toNanos(1);
 
   /**
    * Instantiate an accessor for a {@link TimeNanoVector}.
@@ -136,21 +139,35 @@ public class ArrowFlightJdbcTimeVectorAccessor extends ArrowFlightJdbcAccessor {
     return !type.isPrimitive() && wasNull ? null : type.cast(value);
   }
 
+  /**
+   * Returns the value as a {@link Time} holding the wall-clock time of the column in the time zone
+   * of the given calendar, or in the JVM default time zone if no calendar is given. TIME has no
+   * time zone, so the value read with the default calendar prints the same in any client zone.
+   *
+   * <p>{@link Time} is limited to milliseconds. The returned object keeps the full fraction for
+   * {@link Time#toString()} and {@link Time#toLocalTime()} only.
+   */
   @Override
   public Time getTime(Calendar calendar) {
+    LocalTime localTime = getLocalTime();
+    if (localTime == null) {
+      return null;
+    }
+
+    ZoneId zone = calendar == null ? ZoneId.systemDefault() : calendar.getTimeZone().toZoneId();
+    long milliseconds = localTime.atDate(LocalDate.EPOCH).atZone(zone).toInstant().toEpochMilli();
+
+    return new ArrowFlightJdbcTime(milliseconds, localTime.getNano());
+  }
+
+  private LocalTime getLocalTime() {
     fillHolder();
     if (this.wasNull) {
       return null;
     }
 
-    long value = holder.value;
-    long milliseconds = this.timeUnit.toMillis(value);
-
-    return new ArrowFlightJdbcTime(DateTimeUtils.applyCalendarOffset(milliseconds, calendar));
-  }
-
-  private LocalTime getLocalTime() {
-    return getTime(null).toLocalTime();
+    long nanoseconds = this.timeUnit.toNanos(holder.value);
+    return LocalTime.ofNanoOfDay(Math.floorMod(nanoseconds, NANOS_PER_DAY));
   }
 
   private void fillHolder() {
@@ -165,7 +182,9 @@ public class ArrowFlightJdbcTimeVectorAccessor extends ArrowFlightJdbcAccessor {
     if (time == null) {
       return null;
     }
-    return new Timestamp(time.getTime());
+    Timestamp timestamp = new Timestamp(time.getTime());
+    timestamp.setNanos(time.toLocalTime().getNano());
+    return timestamp;
   }
 
   protected static TimeUnit getTimeUnitForVector(ValueVector vector) {
