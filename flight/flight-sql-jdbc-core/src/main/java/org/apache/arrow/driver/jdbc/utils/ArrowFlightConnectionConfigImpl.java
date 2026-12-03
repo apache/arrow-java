@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.Properties;
 import org.apache.arrow.driver.jdbc.ArrowFlightConnection;
 import org.apache.arrow.driver.jdbc.client.oauth.OAuthConfiguration;
+import org.apache.arrow.driver.jdbc.client.utils.FlightProxyDetector;
 import org.apache.arrow.flight.CallHeaders;
 import org.apache.arrow.flight.CallOption;
 import org.apache.arrow.flight.FlightCallHeaders;
@@ -37,6 +38,16 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 
 /** A {@link ConnectionConfig} for the {@link ArrowFlightConnection}. */
 public final class ArrowFlightConnectionConfigImpl extends ConnectionConfigImpl {
+
+  // The proxy properties without a default value, which are only used when useProxy is enabled.
+  private static final ArrowFlightConnectionProperty[] PROXY_PROPERTIES = {
+    ArrowFlightConnectionProperty.PROXY_HOST,
+    ArrowFlightConnectionProperty.PROXY_PORT,
+    ArrowFlightConnectionProperty.PROXY_USER,
+    ArrowFlightConnectionProperty.PROXY_PASSWORD,
+    ArrowFlightConnectionProperty.NON_PROXY_HOSTS,
+  };
+
   public ArrowFlightConnectionConfigImpl(final Properties properties) {
     super(properties);
   }
@@ -215,6 +226,36 @@ public final class ArrowFlightConnectionConfigImpl extends ConnectionConfigImpl 
   }
 
   /**
+   * Returns the proxy detector configured by the proxy properties if useProxy is enabled, null
+   * otherwise.
+   *
+   * @return the proxy detector or null
+   * @throws SQLException if the proxy configuration is invalid
+   */
+  public @Nullable FlightProxyDetector getProxyDetector() throws SQLException {
+    if (!ArrowFlightConnectionProperty.USE_PROXY.getBoolean(properties)) {
+      return null;
+    }
+
+    final Integer proxyPort;
+    try {
+      proxyPort = ArrowFlightConnectionProperty.PROXY_PORT.getInteger(properties);
+    } catch (NumberFormatException e) {
+      throw new SQLException(
+          String.format(
+              "Invalid proxyPort <%s>.",
+              ArrowFlightConnectionProperty.PROXY_PORT.getString(properties)),
+          e);
+    }
+    return FlightProxyDetector.create(
+        ArrowFlightConnectionProperty.PROXY_HOST.getString(properties),
+        proxyPort,
+        ArrowFlightConnectionProperty.PROXY_USER.getString(properties),
+        ArrowFlightConnectionProperty.PROXY_PASSWORD.getString(properties),
+        ArrowFlightConnectionProperty.NON_PROXY_HOSTS.getString(properties));
+  }
+
+  /**
    * Gets the {@link CallOption}s from this {@link ConnectionConfig}.
    *
    * @return the call options.
@@ -301,6 +342,14 @@ public final class ArrowFlightConnectionConfigImpl extends ConnectionConfigImpl 
     CATALOG("catalog", null, Type.STRING, false),
     CONNECT_TIMEOUT_MILLIS("connectTimeoutMs", 10000, Type.NUMBER, false),
     USE_CLIENT_CACHE("useClientCache", true, Type.BOOLEAN, false),
+
+    // Proxy configuration properties
+    USE_PROXY("useProxy", false, Type.BOOLEAN, false),
+    PROXY_HOST("proxyHost", null, Type.STRING, false),
+    PROXY_PORT("proxyPort", null, Type.NUMBER, false),
+    PROXY_USER("proxyUser", null, Type.STRING, false),
+    PROXY_PASSWORD("proxyPassword", null, Type.STRING, false),
+    NON_PROXY_HOSTS("nonProxyHosts", null, Type.STRING, false),
 
     // OAuth configuration properties
     OAUTH_FLOW("oauth.flow", null, Type.STRING, false),
