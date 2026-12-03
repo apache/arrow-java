@@ -19,9 +19,9 @@ package org.apache.arrow.driver.jdbc.converter.impl;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
-import java.util.TimeZone;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.arrow.vector.TimeStampVector;
 import org.apache.arrow.vector.types.pojo.ArrowType;
@@ -64,7 +64,7 @@ public class TimestampAvaticaParameterConverter extends BaseAvaticaParameterConv
       final LocalDateTime localDateTime = (LocalDateTime) value;
       return vectorTimeZone == null
           ? localDateTime.toInstant(ZoneOffset.UTC)
-          : localDateTime.atZone(TimeZone.getTimeZone(vectorTimeZone).toZoneId()).toInstant();
+          : localDateTime.atZone(toZoneId(vectorTimeZone)).toInstant();
     } else if (value instanceof Instant
         || value instanceof OffsetDateTime
         || value instanceof ZonedDateTime) {
@@ -86,6 +86,16 @@ public class TimestampAvaticaParameterConverter extends BaseAvaticaParameterConv
     return Instant.ofEpochMilli((long) value);
   }
 
+  /**
+   * Parses the time zone of a timestamp vector, which is either the name of a time zone, such as
+   * {@code America/New_York}, or an offset from UTC, such as {@code +03:00}.
+   */
+  private static ZoneId toZoneId(String vectorTimeZone) {
+    // TimeZone.getTimeZone is not used here, because it turns offsets such as "+03:00" and unknown
+    // names into GMT instead of failing
+    return ZoneId.of(vectorTimeZone, ZoneId.SHORT_IDS);
+  }
+
   private static long toVectorValue(Instant instant, ArrowType.Timestamp type) {
     final long seconds = instant.getEpochSecond();
     final long nanos = instant.getNano();
@@ -105,8 +115,14 @@ public class TimestampAvaticaParameterConverter extends BaseAvaticaParameterConv
 
   private static long toUnit(long seconds, long nanos, long unitsPerSecond) {
     // Fails with ArithmeticException instead of binding a wrong value if it does not fit in a long
-    return Math.addExact(
-        Math.multiplyExact(seconds, unitsPerSecond), nanos / (NANOS_PER_SECOND / unitsPerSecond));
+    final long fraction = nanos / (NANOS_PER_SECOND / unitsPerSecond);
+    if (seconds < 0 && fraction > 0) {
+      // Count back from the next second, so that a result close to Long.MIN_VALUE does not overflow
+      // in the multiplication before the fraction is added
+      return Math.addExact(
+          Math.multiplyExact(seconds + 1, unitsPerSecond), fraction - unitsPerSecond);
+    }
+    return Math.addExact(Math.multiplyExact(seconds, unitsPerSecond), fraction);
   }
 
   @Override

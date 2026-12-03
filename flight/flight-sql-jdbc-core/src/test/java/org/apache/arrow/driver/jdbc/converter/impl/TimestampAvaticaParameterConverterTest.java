@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -145,6 +146,23 @@ public class TimestampAvaticaParameterConverterTest {
     assertEquals(NEW_YORK_EPOCH_SECOND * unitsPerSecond + fraction, bind(unit, NEW_YORK, value));
   }
 
+  @Test
+  public void testBindLocalDateTimeToVectorWithOffsetTimeZone() {
+    TypedValue value = objectValue(LocalDateTime.parse("2024-03-15T12:00:00"));
+    long noon = Instant.parse("2024-03-15T12:00:00Z").getEpochSecond();
+
+    assertEquals(noon - 3 * 60 * 60, bind(TimeUnit.SECOND, "+03:00", value));
+    assertEquals(noon + 5 * 60 * 60 + 30 * 60, bind(TimeUnit.SECOND, "-05:30", value));
+    assertEquals(noon, bind(TimeUnit.SECOND, "+00:00", value));
+  }
+
+  @Test
+  public void testBindLocalDateTimeToVectorWithUnknownTimeZone() {
+    TypedValue value = objectValue(LOCAL_DATE_TIME);
+
+    assertThrows(DateTimeException.class, () -> bind(TimeUnit.SECOND, "Not/AZone", value));
+  }
+
   @ParameterizedTest
   @MethodSource("units")
   public void testBindInstantTypesToVectorWithTimeZone(
@@ -185,6 +203,44 @@ public class TimestampAvaticaParameterConverterTest {
 
     assertEquals(10_413_792_000L, bind(TimeUnit.SECOND, null, value));
     assertThrows(ArithmeticException.class, () -> bind(TimeUnit.NANOSECOND, null, value));
+  }
+
+  /** Time unit and the number of nanoseconds in it. */
+  public static Stream<Arguments> subSecondUnits() {
+    return Stream.of(
+        Arguments.of(TimeUnit.MILLISECOND, 1_000_000L),
+        Arguments.of(TimeUnit.MICROSECOND, 1_000L),
+        Arguments.of(TimeUnit.NANOSECOND, 1L));
+  }
+
+  @ParameterizedTest
+  @MethodSource("subSecondUnits")
+  public void testBindSmallestAndLargestValueOfVectorUnit(TimeUnit unit, long nanosPerUnit) {
+    long unitsPerSecond = 1_000_000_000L / nanosPerUnit;
+    for (long value : new long[] {Long.MIN_VALUE, Long.MIN_VALUE + 1, -1L, Long.MAX_VALUE}) {
+      Instant instant =
+          Instant.ofEpochSecond(
+              Math.floorDiv(value, unitsPerSecond),
+              Math.floorMod(value, unitsPerSecond) * nanosPerUnit);
+
+      assertEquals(value, bind(unit, "UTC", objectValue(instant)));
+    }
+
+    Instant smallest =
+        Instant.ofEpochSecond(
+            Math.floorDiv(Long.MIN_VALUE, unitsPerSecond),
+            Math.floorMod(Long.MIN_VALUE, unitsPerSecond) * nanosPerUnit);
+    Instant largest =
+        Instant.ofEpochSecond(
+            Math.floorDiv(Long.MAX_VALUE, unitsPerSecond),
+            Math.floorMod(Long.MAX_VALUE, unitsPerSecond) * nanosPerUnit);
+    // One unit outside of the range of a long
+    assertThrows(
+        ArithmeticException.class,
+        () -> bind(unit, "UTC", objectValue(smallest.minusNanos(nanosPerUnit))));
+    assertThrows(
+        ArithmeticException.class,
+        () -> bind(unit, "UTC", objectValue(largest.plusNanos(nanosPerUnit))));
   }
 
   @Test
