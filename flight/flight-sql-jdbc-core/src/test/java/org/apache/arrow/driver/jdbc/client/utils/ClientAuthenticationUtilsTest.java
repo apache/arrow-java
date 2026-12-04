@@ -17,22 +17,27 @@
 package org.apache.arrow.driver.jdbc.client.utils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
+import org.apache.arrow.driver.jdbc.utils.FlightSqlTestCertificates;
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -41,6 +46,38 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 public class ClientAuthenticationUtilsTest {
   @Mock KeyStore keyStoreMock;
+
+  @Test
+  public void testGetCertificateStreamWithMultipleCertificates(@TempDir Path tempDir)
+      throws Exception {
+    final Path trustStorePath = tempDir.resolve("trustStore.p12");
+    FlightSqlTestCertificates.writeTrustStore(
+        trustStorePath,
+        "flight",
+        FlightSqlTestCertificates.exampleCACert(),
+        FlightSqlTestCertificates.exampleTlsCerts().get(0).cert,
+        FlightSqlTestCertificates.exampleTlsCerts().get(1).cert);
+
+    try (InputStream certificates =
+        ClientAuthenticationUtils.getCertificateStream(trustStorePath.toString(), "flight")) {
+      assertEquals(
+          3, CertificateFactory.getInstance("X.509").generateCertificates(certificates).size());
+    }
+  }
+
+  @Test
+  public void testGetCertificateStreamWithNoCertificates(@TempDir Path tempDir) throws Exception {
+    final Path trustStorePath = tempDir.resolve("empty.p12");
+    FlightSqlTestCertificates.writeTrustStore(trustStorePath, "flight");
+
+    CertificateException e =
+        assertThrows(
+            CertificateException.class,
+            () ->
+                ClientAuthenticationUtils.getCertificateStream(
+                    trustStorePath.toString(), "flight"));
+    assertEquals("Keystore did not have a certificate.", e.getMessage());
+  }
 
   @Test
   public void testGetCertificatesInputStream() throws IOException, KeyStoreException {
