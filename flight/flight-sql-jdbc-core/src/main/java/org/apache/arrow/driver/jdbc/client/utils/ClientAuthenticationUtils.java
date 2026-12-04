@@ -28,7 +28,6 @@ import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
-import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -213,7 +212,7 @@ public final class ClientAuthenticationUtils {
   }
 
   /**
-   * Generates an {@link InputStream} that contains certificates for a private key.
+   * Generates an {@link InputStream} that contains every trusted certificate entry of a KeyStore.
    *
    * @param keyStorePath The path of the KeyStore.
    * @param keyStorePass The password of the KeyStore.
@@ -232,7 +231,10 @@ public final class ClientAuthenticationUtils {
       keyStore.load(keyStoreStream, keyStorePass.toCharArray());
     }
 
-    return getSingleCertificateInputStream(keyStore);
+    if (!hasCertificateEntry(keyStore)) {
+      throw new CertificateException("Keystore did not have a certificate.");
+    }
+    return getCertificatesInputStream(List.of(keyStore));
   }
 
   /**
@@ -283,28 +285,13 @@ public final class ClientAuthenticationUtils {
     return Files.newInputStream(Paths.get(clientKeyPath));
   }
 
-  private static InputStream getSingleCertificateInputStream(KeyStore keyStore)
-      throws KeyStoreException, IOException, CertificateException {
+  private static boolean hasCertificateEntry(KeyStore keyStore) throws KeyStoreException {
     final Enumeration<String> aliases = keyStore.aliases();
-
     while (aliases.hasMoreElements()) {
-      final String alias = aliases.nextElement();
-      if (keyStore.isCertificateEntry(alias)) {
-        return toInputStream(keyStore.getCertificate(alias));
+      if (keyStore.isCertificateEntry(aliases.nextElement())) {
+        return true;
       }
     }
-
-    throw new CertificateException("Keystore did not have a certificate.");
-  }
-
-  private static InputStream toInputStream(final Certificate certificate) throws IOException {
-
-    try (final StringWriter writer = new StringWriter();
-        final JcaPEMWriter pemWriter = new JcaPEMWriter(writer)) {
-
-      pemWriter.writeObject(certificate);
-      pemWriter.flush();
-      return new ByteArrayInputStream(writer.toString().getBytes(StandardCharsets.UTF_8));
-    }
+    return false;
   }
 }

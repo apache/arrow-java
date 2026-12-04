@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.IOException;
 import java.net.URLEncoder;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.UnrecoverableKeyException;
 import java.sql.Connection;
@@ -45,6 +46,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Tests encrypted connections. */
 public class ConnectionTlsTest {
@@ -131,6 +133,38 @@ public class ConnectionTlsTest {
             .withUsername(userTest)
             .withPassword(passTest)
             .withTrustStorePath(trustStorePath)
+            .withTrustStorePassword(trustStorePass)
+            .withBufferAllocator(allocator)
+            .withEncryption(true)
+            .build()) {
+      assertNotNull(client);
+    }
+  }
+
+  /**
+   * Try to instantiate an encrypted FlightClient with a trust store whose first entry is not the CA
+   * that signed the server certificate.
+   *
+   * @throws Exception on error.
+   */
+  @Test
+  public void testGetEncryptedClientAuthenticatedWithMultipleCertificatesInTrustStore(
+      @TempDir Path tempDir) throws Exception {
+    final Path multipleCertificatesTrustStorePath = tempDir.resolve("trustStore.p12");
+    FlightSqlTestCertificates.writeTrustStore(
+        multipleCertificatesTrustStorePath,
+        trustStorePass,
+        FlightSqlTestCertificates.exampleTlsCerts().get(1).cert,
+        FlightSqlTestCertificates.exampleCACert());
+
+    try (ArrowFlightSqlClientHandler client =
+        new ArrowFlightSqlClientHandler.Builder()
+            .withHost(FLIGHT_SERVER_TEST_EXTENSION.getHost())
+            .withPort(FLIGHT_SERVER_TEST_EXTENSION.getPort())
+            .withSystemTrustStore(false)
+            .withUsername(userTest)
+            .withPassword(passTest)
+            .withTrustStorePath(multipleCertificatesTrustStorePath.toString())
             .withTrustStorePassword(trustStorePass)
             .withBufferAllocator(allocator)
             .withEncryption(true)
