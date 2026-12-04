@@ -30,6 +30,8 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.common.collect.ImmutableSet;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -1066,6 +1068,38 @@ public class ResultSetTest {
       pstmt.setInt(2, 1);
       int updated = pstmt.executeUpdate();
       assertThat(updated, is(1));
+    }
+  }
+
+  /**
+   * Unsigned values read through the driver must match the value the server sent, including those
+   * with the type's sign bit set and UInt64 values above {@link Long#MAX_VALUE}.
+   */
+  @Test
+  public void testShouldGetExactUnsignedValues() throws SQLException {
+    try (Statement statement = connection.createStatement();
+        ResultSet resultSet = statement.executeQuery(CoreMockedSqlProducers.UNSIGNED_SQL_CMD)) {
+      for (final String[] row : CoreMockedSqlProducers.UNSIGNED_VALUES) {
+        assertTrue(resultSet.next());
+        for (int column = 1; column <= row.length; column++) {
+          final String expected = row[column - 1];
+          final String label = "column " + column + " = " + expected;
+          assertEquals(expected, resultSet.getString(column), label);
+          assertEquals(new BigDecimal(expected), resultSet.getBigDecimal(column), label);
+          assertEquals(
+              new BigDecimal(expected).setScale(2), resultSet.getBigDecimal(column, 2), label);
+          assertEquals(Double.parseDouble(expected), resultSet.getDouble(column), label);
+          assertEquals(
+              new BigInteger(expected), resultSet.getObject(column, BigInteger.class), label);
+          assertEquals(
+              new BigDecimal(expected), resultSet.getObject(column, BigDecimal.class), label);
+          if (column < row.length) {
+            // UInt64 values above Long.MAX_VALUE don't fit a long.
+            assertEquals(Long.parseLong(expected), resultSet.getLong(column), label);
+          }
+        }
+      }
+      assertFalse(resultSet.next());
     }
   }
 }

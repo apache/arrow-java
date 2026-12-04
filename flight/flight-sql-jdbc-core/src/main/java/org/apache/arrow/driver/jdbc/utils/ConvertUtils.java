@@ -78,7 +78,8 @@ public final class ConvertUtils {
                   Common.ColumnMetaData.newBuilder()
                       .setOrdinal(index)
                       .setColumnName(field.getName())
-                      .setLabel(field.getName());
+                      .setLabel(field.getName())
+                      .setSigned(isSignedNumber(fieldType));
 
               setOnColumnMetaDataBuilder(builder, field.getMetadata());
 
@@ -91,6 +92,23 @@ public final class ConvertUtils {
               return ColumnMetaData.fromProto(builder.build());
             })
         .collect(Collectors.toList());
+  }
+
+  /**
+   * Whether values of {@code type} are signed numbers, as reported by {@link
+   * java.sql.ResultSetMetaData#isSigned}. Matches the parameter metadata built by the {@code
+   * AvaticaParameterConverter}s.
+   */
+  private static boolean isSignedNumber(final ArrowType type) {
+    switch (type.getTypeID()) {
+      case Int:
+        return ((ArrowType.Int) type).getIsSigned();
+      case FloatingPoint:
+      case Decimal:
+        return true;
+      default:
+        return false;
+    }
   }
 
   /**

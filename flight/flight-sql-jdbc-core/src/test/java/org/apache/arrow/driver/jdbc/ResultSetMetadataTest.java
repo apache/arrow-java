@@ -22,11 +22,15 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.apache.arrow.driver.jdbc.utils.CoreMockedSqlProducers;
 import org.hamcrest.CoreMatchers;
 import org.junit.jupiter.api.AfterAll;
@@ -210,6 +214,33 @@ public class ResultSetMetadataTest {
     assertThat(metadata.isSearchable(1), equalTo(true));
     assertThat(metadata.isSearchable(2), equalTo(true));
     assertThat(metadata.isSearchable(3), equalTo(true));
+  }
+
+  /**
+   * {@code isSigned} for the {@link CoreMockedSqlProducers#LEGACY_REGULAR_SQL_CMD} columns: {@code
+   * ID} (signed BIGINT), {@code Name} (VARCHAR), {@code Age} (unsigned INTEGER), {@code Salary}
+   * (DOUBLE), {@code Hire Date} (DATE) and {@code Last Sale} (TIMESTAMP). Checked on the prepared
+   * statement, whose metadata comes from the prepare response, and on its result set, whose
+   * metadata comes from the stream's schema as for every executed query.
+   */
+  @Test
+  public void testShouldIsSigned() throws SQLException {
+    final List<Boolean> expected = Arrays.asList(true, false, false, true, false, false);
+    try (PreparedStatement preparedStatement =
+        connection.prepareStatement(CoreMockedSqlProducers.LEGACY_REGULAR_SQL_CMD)) {
+      assertThat(isSigned(preparedStatement.getMetaData()), equalTo(expected));
+      try (ResultSet resultSet = preparedStatement.executeQuery()) {
+        assertThat(isSigned(resultSet.getMetaData()), equalTo(expected));
+      }
+    }
+  }
+
+  private static List<Boolean> isSigned(final ResultSetMetaData metaData) throws SQLException {
+    final List<Boolean> signed = new ArrayList<>();
+    for (int column = 1; column <= metaData.getColumnCount(); column++) {
+      signed.add(metaData.isSigned(column));
+    }
+    return signed;
   }
 
   /**
