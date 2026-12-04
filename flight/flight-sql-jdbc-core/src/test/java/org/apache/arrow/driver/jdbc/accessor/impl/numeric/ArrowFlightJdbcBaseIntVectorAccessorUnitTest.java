@@ -18,6 +18,8 @@ package org.apache.arrow.driver.jdbc.accessor.impl.numeric;
 
 import static org.hamcrest.CoreMatchers.equalTo;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessorFactory;
 import org.apache.arrow.driver.jdbc.utils.AccessorTestUtils;
 import org.apache.arrow.driver.jdbc.utils.RootAllocatorTestExtension;
@@ -139,6 +141,26 @@ public class ArrowFlightJdbcBaseIntVectorAccessorUnitTest {
         int8Vector,
         ArrowFlightJdbcBaseIntVectorAccessor::getString,
         equalTo("18446744073709551615"));
+  }
+
+  @Test
+  public void testShouldGetBigDecimalWithScaleFromBigIntAboveDoublePrecision() throws Exception {
+    final long value = (1L << 53) + 1; // 9007199254740993, the nearest double is 9007199254740992
+    try (BigIntVector vector =
+        new BigIntVector("ID", rootAllocatorTestExtension.getRootAllocator())) {
+      vector.setSafe(0, value);
+      vector.setValueCount(1);
+      accessorIterator.assertAccessorGetter(
+          vector, accessor -> accessor.getBigDecimal(0), equalTo(BigDecimal.valueOf(value)));
+    }
+  }
+
+  @Test
+  public void testShouldGetBigIntegerFromIntVectorWithNull() throws Exception {
+    accessorIterator.assertAccessorGetter(
+        intVectorWithNull,
+        accessor -> accessor.getObject(BigInteger.class),
+        CoreMatchers.nullValue());
   }
 
   @Test
