@@ -103,7 +103,7 @@ public class FlightEndpointDataQueue implements AutoCloseable {
       futures.remove(future);
       try {
         final CloseableEndpointStreamPair endpoint = future.get();
-        // Get the next FlightStream with rows or application metadata.
+        // Get the next FlightStream that has a root with content.
         if (endpoint != null) {
           return endpoint;
         }
@@ -182,9 +182,9 @@ public class FlightEndpointDataQueue implements AutoCloseable {
         completionService.submit(
             () -> {
               // `FlightStream#next` will block until new data can be read or stream is over.
-              while (endpointRequest.getStream().next()) {
-                if (endpointRequest.getStream().getLatestMetadata() != null
-                    || endpointRequest.getStream().getRoot().getRowCount() > 0) {
+              while (endpointRequest.next()) {
+                if (endpointRequest.getStream().hasRoot()
+                    && endpointRequest.getStream().getRoot().getRowCount() > 0) {
                   return endpointRequest;
                 }
               }
