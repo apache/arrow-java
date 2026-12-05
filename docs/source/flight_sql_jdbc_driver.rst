@@ -67,7 +67,7 @@ The URI format is as follows::
 
 For example, take this URI::
 
-  jdbc:arrow-flight-sql://localhost:12345/?username=admin&password=pass&useEncryption=1
+  jdbc:arrow-flight-sql://localhost:12345/?user=admin&password=pass&useEncryption=1
 
 This will connect to a Flight SQL service running on ``localhost`` on
 port 12345.  It will create a secure, encrypted connection, and
