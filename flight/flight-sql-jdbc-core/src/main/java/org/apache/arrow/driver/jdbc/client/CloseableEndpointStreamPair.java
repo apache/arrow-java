@@ -18,6 +18,7 @@ package org.apache.arrow.driver.jdbc.client;
 
 import org.apache.arrow.flight.FlightStream;
 import org.apache.arrow.flight.sql.FlightSqlClient;
+import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.util.AutoCloseables;
 import org.apache.arrow.util.Preconditions;
 
@@ -26,6 +27,8 @@ public class CloseableEndpointStreamPair implements AutoCloseable {
 
   private final FlightStream stream;
   private final FlightSqlClient client;
+  // The queue worker can still be reading this endpoint while JDBC iterates another one.
+  private volatile byte[] latestMetadata;
 
   public CloseableEndpointStreamPair(FlightStream stream, FlightSqlClient client) {
     this.stream = Preconditions.checkNotNull(stream);
@@ -34,6 +37,26 @@ public class CloseableEndpointStreamPair implements AutoCloseable {
 
   public FlightStream getStream() {
     return stream;
+  }
+
+  /** Advances the stream and saves any metadata before the next message releases its buffer. */
+  public boolean next() {
+    if (!stream.next()) {
+      return false;
+    }
+    ArrowBuf metadata = stream.getLatestMetadata();
+    if (metadata != null) {
+      latestMetadata =
+          metadata.getBytesAsArray(
+              metadata.readerIndex(), Math.toIntExact(metadata.readableBytes()));
+    }
+    return true;
+  }
+
+  /** Returns a copy of the last non-null metadata seen by {@link #next()}, or null if none. */
+  public byte[] getLatestMetadata() {
+    final byte[] value = latestMetadata;
+    return value == null ? null : value.clone();
   }
 
   @Override

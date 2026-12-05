@@ -48,6 +48,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.arrow.driver.jdbc.utils.CoreMockedSqlProducers;
 import org.apache.arrow.driver.jdbc.utils.FallbackFlightSqlProducer;
@@ -893,6 +894,50 @@ public class ResultSetTest {
     }
   }
 
+  private static ArrowBuf metadata(BufferAllocator allocator, int value) {
+    ArrowBuf buffer = allocator.buffer(1);
+    buffer.writeByte(value);
+    return buffer;
+  }
+
+  @Test
+  public void testQueryTimeoutAfterProgressMetadata() throws Exception {
+    final Schema schema =
+        new Schema(Collections.singletonList(Field.nullable("id", Types.MinorType.INT.getType())));
+    final String query = "select delayed first batch";
+    CountDownLatch release = new CountDownLatch(1);
+    PRODUCER.addSelectQuery(
+        query,
+        schema,
+        List.of(
+            listener -> {
+              try (BufferAllocator allocator = new RootAllocator();
+                  VectorSchemaRoot data = VectorSchemaRoot.create(schema, allocator)) {
+                listener.start(data);
+                listener.putMetadata(metadata(allocator, 1));
+                release.await(30, TimeUnit.SECONDS);
+                if (!listener.isCancelled()) {
+                  ((IntVector) data.getVector(0)).setSafe(0, 10);
+                  data.setRowCount(1);
+                  listener.putNext();
+                }
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              } finally {
+                listener.completed();
+              }
+            }));
+    try (Statement statement = connection.createStatement()) {
+      statement.setQueryTimeout(1);
+      try {
+        SQLException error = assertThrows(SQLException.class, () -> statement.executeQuery(query));
+        assertThat(error.getCause().getCause(), is(instanceOf(SQLTimeoutException.class)));
+      } finally {
+        release.countDown();
+      }
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   public void testBatchMetadata(boolean withRows) throws Exception {
@@ -912,19 +957,25 @@ public class ResultSetTest {
                   ids.setSafe(0, 10);
                   ids.setSafe(1, 20);
                   data.setRowCount(2);
-                  ArrowBuf metadata = allocator.buffer(1);
-                  metadata.writeByte(42);
-                  listener.putNext(metadata);
+                  listener.putNext(metadata(allocator, 42));
+                  listener.putMetadata(metadata(allocator, 43));
+                  listener.putMetadata(metadata(allocator, 44));
                   data.setRowCount(1);
                   listener.putNext();
                 }
-                ArrowBuf trailer = allocator.buffer(1);
-                trailer.writeByte(99);
-                listener.putMetadata(trailer);
+                listener.putMetadata(metadata(allocator, 99));
               } finally {
                 listener.completed();
               }
-            }));
+            },
+            listener -> {
+              try (BufferAllocator allocator = new RootAllocator()) {
+                listener.putMetadata(metadata(allocator, 98));
+              } finally {
+                listener.completed();
+              }
+            },
+            FlightProducer.ServerStreamListener::completed));
     try (Statement statement = connection.createStatement();
         ResultSet result = statement.executeQuery(query)) {
       ArrowFlightJdbcFlightStreamResultSet flight =
@@ -932,17 +983,28 @@ public class ResultSetTest {
       if (withRows) {
         assertTrue(result.next());
         assertEquals(10, result.getInt(1));
-        byte[] first = flight.getLatestBatchMetadata();
+        byte[] first = flight.getCurrentBatchMetadata();
         assertArrayEquals(new byte[] {42}, first);
         first[0] = 0;
         assertTrue(result.next());
         assertEquals(20, result.getInt(1));
-        assertArrayEquals(new byte[] {42}, flight.getLatestBatchMetadata());
+        assertArrayEquals(new byte[] {42}, flight.getCurrentBatchMetadata());
+        List<byte[]> snapshot = flight.getLatestMetadataByEndpoint();
         assertTrue(result.next());
-        assertNull(flight.getLatestBatchMetadata());
+        assertNull(flight.getCurrentBatchMetadata());
+        assertArrayEquals(new byte[] {42}, snapshot.get(0));
+        assertArrayEquals(new byte[] {44}, flight.getLatestMetadataByEndpoint().get(0));
       }
       assertFalse(result.next());
-      assertArrayEquals(new byte[] {99}, flight.getLatestBatchMetadata());
+      assertNull(flight.getCurrentBatchMetadata());
+      List<byte[]> trailers = flight.getLatestMetadataByEndpoint();
+      assertEquals(3, trailers.size());
+      assertArrayEquals(new byte[] {99}, trailers.get(0));
+      assertArrayEquals(new byte[] {98}, trailers.get(1));
+      assertNull(trailers.get(2));
+      trailers.get(1)[0] = 0;
+      assertFalse(result.next());
+      assertArrayEquals(new byte[] {98}, flight.getLatestMetadataByEndpoint().get(1));
     }
   }
 
