@@ -182,8 +182,9 @@ public class FlightEndpointDataQueue implements AutoCloseable {
         completionService.submit(
             () -> {
               // `FlightStream#next` will block until new data can be read or stream is over.
-              while (endpointRequest.getStream().next()) {
-                if (endpointRequest.getStream().getRoot().getRowCount() > 0) {
+              while (endpointRequest.next()) {
+                if (endpointRequest.getStream().hasRoot()
+                    && endpointRequest.getStream().getRoot().getRowCount() > 0) {
                   return endpointRequest;
                 }
               }
