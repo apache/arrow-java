@@ -80,7 +80,8 @@ The components of the URI are as follows.
 * **PORT** is the port of the Flight SQL service.
 
 Additional options can be passed as query parameters. Parameter names are
-case-sensitive. The supported parameters are:
+case-insensitive: for example, ``useEncryption`` and ``useencryption`` are
+the same parameter. The supported parameters are:
 
 .. list-table::
    :header-rows: 1
@@ -189,6 +190,23 @@ case-sensitive. The supported parameters are:
        ``retainCookies`` and ``retainAuth`` have no effect when this is
        false. Set this to false when the server is not trusted to choose
        which hosts the driver connects to and sends credentials to.
+
+   * - catalog
+     - null
+     - The catalog to use for the session. When set, the driver sets the
+       ``catalog`` session option on the server when connecting, and the
+       connection fails if the server does not accept it.
+
+   * - connectTimeoutMs
+     - 10000
+     - The timeout, in milliseconds, for opening the network connection to
+       the server and to the endpoint locations it returns.
+
+   * - useClientCache
+     - true
+     - Whether to remember, for 10 minutes, the endpoint locations that
+       could not be reached because of a network error, and try them after
+       the endpoint's other locations. The cache is kept per connection.
 
 Note that URI values must be URI-encoded if they contain characters such
 as !, @, $, etc.
