@@ -175,6 +175,8 @@ under the License.
                     <exclude>META-INF/versions/</exclude>
                     <exclude>**/*.proto</exclude>
                     <exclude>**/module-info.class</exclude>
+                    <!-- Compiler arguments leaked in some jars (e.g. nimbus-jose-jwt 10.11) -->
+                    <exclude>META-INF/jpms.args</exclude>
                     <!-- Cleanup license -->
                     <exclude>LICENSE.txt</exclude>
                     <exclude>NOTICE.txt</exclude>
