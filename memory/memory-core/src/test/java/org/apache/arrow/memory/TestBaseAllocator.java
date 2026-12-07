@@ -289,7 +289,33 @@ public class TestBaseAllocator {
       assertEquals(0, arrowBuf.refCnt());
       assertThrows(IllegalArgumentException.class, () -> referenceManager.retain(2));
       assertEquals(0, arrowBuf.refCnt());
-      assertThrows(IllegalStateException.class, () -> arrowBuf.setInt(0, 1));
+      // ArrowBuf only checks the reference count on access when bounds checking is enabled.
+      // Without it, setInt would write into the freed memory instead of throwing.
+      if (BoundsChecking.BOUNDS_CHECKING_ENABLED) {
+        assertThrows(IllegalStateException.class, () -> arrowBuf.setInt(0, 1));
+      }
+    }
+  }
+
+  @Test
+  public void testRetainRejectsReferenceCountOverflow() throws Exception {
+    try (final RootAllocator rootAllocator = new RootAllocator(MAX_ALLOCATION)) {
+      final ArrowBuf arrowBuf = rootAllocator.buffer(512);
+      final ReferenceManager referenceManager = arrowBuf.getReferenceManager();
+
+      // A retain that would wrap the count negative has to be rejected without changing it.
+      assertThrows(
+          IllegalArgumentException.class, () -> referenceManager.retain(Integer.MAX_VALUE));
+      assertEquals(1, arrowBuf.refCnt());
+
+      referenceManager.retain(Integer.MAX_VALUE - 1);
+      assertEquals(Integer.MAX_VALUE, arrowBuf.refCnt());
+      assertThrows(IllegalArgumentException.class, referenceManager::retain);
+      assertEquals(Integer.MAX_VALUE, arrowBuf.refCnt());
+
+      // The count is still intact, so releasing every reference frees the buffer.
+      assertTrue(referenceManager.release(Integer.MAX_VALUE));
+      assertEquals(0, arrowBuf.refCnt());
     }
   }
 
