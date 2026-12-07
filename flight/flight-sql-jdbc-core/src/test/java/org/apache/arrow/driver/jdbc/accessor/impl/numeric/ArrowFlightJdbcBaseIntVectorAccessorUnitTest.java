@@ -17,9 +17,13 @@
 package org.apache.arrow.driver.jdbc.accessor.impl.numeric;
 
 import static org.hamcrest.CoreMatchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.SQLDataException;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessorFactory;
 import org.apache.arrow.driver.jdbc.utils.AccessorTestUtils;
 import org.apache.arrow.driver.jdbc.utils.RootAllocatorTestExtension;
@@ -206,7 +210,33 @@ public class ArrowFlightJdbcBaseIntVectorAccessorUnitTest {
   @Test
   public void testShouldGetObjectFromUnsignedInt() throws Exception {
     accessorIterator.assertAccessorGetter(
-        int4Vector, ArrowFlightJdbcBaseIntVectorAccessor::getObject, equalTo(0x80000001));
+        int4Vector, ArrowFlightJdbcBaseIntVectorAccessor::getObject, equalTo(2147483649L));
+  }
+
+  @Test
+  public void testShouldThrowOutOfRangeFromGetIntOnUnsignedInt() throws Exception {
+    accessorIterator.iterate(
+        int4Vector,
+        (accessor, currentRow) -> {
+          final SQLDataException exception = assertThrows(SQLDataException.class, accessor::getInt);
+          assertEquals("22003", exception.getSQLState());
+          assertTrue(exception.getMessage().contains("2147483649"), exception.getMessage());
+        });
+  }
+
+  @Test
+  public void testShouldThrowOutOfRangeFromGetObjectOnUnsignedLongAboveLongMax() throws Exception {
+    accessorIterator.iterate(
+        int8Vector,
+        (accessor, currentRow) -> {
+          final SQLDataException exception =
+              assertThrows(SQLDataException.class, accessor::getObject);
+          assertEquals("22003", exception.getSQLState());
+          assertTrue(
+              exception.getMessage().contains("18446744073709551615"), exception.getMessage());
+          assertThrows(SQLDataException.class, accessor::getLong);
+          assertThrows(SQLDataException.class, () -> accessor.getObject(Long.class));
+        });
   }
 
   @Test

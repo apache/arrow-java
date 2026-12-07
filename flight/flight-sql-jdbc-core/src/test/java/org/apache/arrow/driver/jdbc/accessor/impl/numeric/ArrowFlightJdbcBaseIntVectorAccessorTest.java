@@ -17,9 +17,14 @@
 package org.apache.arrow.driver.jdbc.accessor.impl.numeric;
 
 import static org.hamcrest.CoreMatchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.SQLDataException;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessorFactory;
@@ -36,6 +41,7 @@ import org.apache.arrow.vector.UInt4Vector;
 import org.apache.arrow.vector.UInt8Vector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -160,6 +166,38 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
         (accessor, currentRow) -> equalTo(exactValue(currentRow).toBigIntegerExact()));
   }
 
+  /**
+   * Asserts that {@code getter} returns the exact value when it is within {@code [min, max]} and
+   * throws {@link SQLDataException} with SQLState 22003 otherwise, instead of wrapping.
+   */
+  private <R extends Number> void assertNarrowingGetter(
+      AccessorTestUtils.CheckedFunction<ArrowFlightJdbcBaseIntVectorAccessor, R> getter,
+      long min,
+      long max,
+      Function<BigDecimal, R> narrow)
+      throws Exception {
+    accessorIterator.iterate(
+        vector,
+        (accessor, currentRow) -> {
+          final BigDecimal expected = exactValue(currentRow);
+          if (fits(expected, min, max)) {
+            assertEquals(narrow.apply(expected), getter.apply(accessor));
+          } else {
+            assertOutOfRange(() -> getter.apply(accessor));
+          }
+        });
+  }
+
+  private static boolean fits(BigDecimal value, long min, long max) {
+    return value.compareTo(BigDecimal.valueOf(min)) >= 0
+        && value.compareTo(BigDecimal.valueOf(max)) <= 0;
+  }
+
+  private static void assertOutOfRange(Executable getter) {
+    final SQLDataException exception = assertThrows(SQLDataException.class, getter);
+    assertEquals("22003", exception.getSQLState());
+  }
+
   @AfterEach
   public void tearDown() {
     this.vector.close();
@@ -170,10 +208,11 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
   public void testShouldConvertToByteMethodFromBaseIntVector(Supplier<BaseIntVector> vectorSupplier)
       throws Exception {
     setup(vectorSupplier);
-    accessorIterator.assertAccessorGetter(
-        vector,
+    assertNarrowingGetter(
         ArrowFlightJdbcBaseIntVectorAccessor::getByte,
-        (accessor, currentRow) -> equalTo(exactValue(currentRow).byteValue()));
+        Byte.MIN_VALUE,
+        Byte.MAX_VALUE,
+        BigDecimal::byteValue);
   }
 
   @ParameterizedTest
@@ -181,10 +220,11 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
   public void testShouldConvertToShortMethodFromBaseIntVector(
       Supplier<BaseIntVector> vectorSupplier) throws Exception {
     setup(vectorSupplier);
-    accessorIterator.assertAccessorGetter(
-        vector,
+    assertNarrowingGetter(
         ArrowFlightJdbcBaseIntVectorAccessor::getShort,
-        (accessor, currentRow) -> equalTo(exactValue(currentRow).shortValue()));
+        Short.MIN_VALUE,
+        Short.MAX_VALUE,
+        BigDecimal::shortValue);
   }
 
   @ParameterizedTest
@@ -192,10 +232,11 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
   public void testShouldConvertToIntegerMethodFromBaseIntVector(
       Supplier<BaseIntVector> vectorSupplier) throws Exception {
     setup(vectorSupplier);
-    accessorIterator.assertAccessorGetter(
-        vector,
+    assertNarrowingGetter(
         ArrowFlightJdbcBaseIntVectorAccessor::getInt,
-        (accessor, currentRow) -> equalTo(exactValue(currentRow).intValue()));
+        Integer.MIN_VALUE,
+        Integer.MAX_VALUE,
+        BigDecimal::intValue);
   }
 
   @ParameterizedTest
@@ -203,10 +244,11 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
   public void testShouldConvertToLongMethodFromBaseIntVector(Supplier<BaseIntVector> vectorSupplier)
       throws Exception {
     setup(vectorSupplier);
-    accessorIterator.assertAccessorGetter(
-        vector,
+    assertNarrowingGetter(
         ArrowFlightJdbcBaseIntVectorAccessor::getLong,
-        (accessor, currentRow) -> equalTo(exactValue(currentRow).longValue()));
+        Long.MIN_VALUE,
+        Long.MAX_VALUE,
+        BigDecimal::longValue);
   }
 
   @ParameterizedTest
@@ -239,7 +281,42 @@ public class ArrowFlightJdbcBaseIntVectorAccessorTest {
     accessorIterator.assertAccessorGetter(
         vector,
         ArrowFlightJdbcBaseIntVectorAccessor::getBoolean,
-        (accessor, currentRow) -> equalTo(accessor.getLong() != 0L));
+        (accessor, currentRow) -> equalTo(exactValue(currentRow).signum() != 0));
+  }
+
+  /**
+   * {@code getObject()} returns the same-width class for signed types and the next wider class that
+   * holds every value for unsigned types; it throws only for a UInt64 above {@link Long#MAX_VALUE}.
+   */
+  @ParameterizedTest
+  @MethodSource("data")
+  public void testShouldGetObjectFromBaseIntVector(Supplier<BaseIntVector> vectorSupplier)
+      throws Exception {
+    setup(vectorSupplier);
+    final Class<? extends Number> expectedClass;
+    if (vector instanceof TinyIntVector) {
+      expectedClass = Byte.class;
+    } else if (vector instanceof SmallIntVector) {
+      expectedClass = Short.class;
+    } else if (vector instanceof IntVector
+        || vector instanceof UInt1Vector
+        || vector instanceof UInt2Vector) {
+      expectedClass = Integer.class;
+    } else {
+      expectedClass = Long.class;
+    }
+    accessorIterator.iterate(
+        vector,
+        (accessor, currentRow) -> {
+          final BigDecimal expected = exactValue(currentRow);
+          if (fits(expected, Long.MIN_VALUE, Long.MAX_VALUE)) {
+            final Object value = accessor.getObject();
+            assertInstanceOf(expectedClass, value);
+            assertEquals(expected, new BigDecimal(value.toString()));
+          } else {
+            assertOutOfRange(accessor::getObject);
+          }
+        });
   }
 
   @ParameterizedTest
