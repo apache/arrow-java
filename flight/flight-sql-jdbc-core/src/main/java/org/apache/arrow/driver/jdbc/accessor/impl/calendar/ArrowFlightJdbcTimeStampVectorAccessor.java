@@ -24,14 +24,15 @@ import java.sql.Date;
 import java.sql.SQLException;
 import java.sql.Time;
 import java.sql.Timestamp;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Calendar;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
@@ -252,14 +253,30 @@ public class ArrowFlightJdbcTimeStampVectorAccessor extends ArrowFlightJdbcAcces
     ArrowType.Timestamp arrowType =
         (ArrowType.Timestamp) vector.getField().getFieldType().getType();
 
-    String timezoneName = Objects.requireNonNullElse(arrowType.getTimezone(), "UTC");
-    return TimeZone.getTimeZone(timezoneName);
+    String timezoneName = arrowType.getTimezone();
+    if (timezoneName == null || timezoneName.isEmpty()) {
+      return TimeZone.getTimeZone("UTC");
+    }
+    TimeZone timeZone = TimeZone.getTimeZone(timezoneName);
+    if (timeZone.getID().equals("GMT") && !timezoneName.equals("GMT")) {
+      // TimeZone.getTimeZone returns GMT for a name it does not know, including offsets such as
+      // "+03:00", which the Arrow format allows. Parse those as the parameter converter does.
+      try {
+        // normalized() turns "UTC+03:00" into "+03:00", which TimeZone.getTimeZone(ZoneId)
+        // does not understand before Java 21
+        return TimeZone.getTimeZone(ZoneId.of(timezoneName, ZoneId.SHORT_IDS).normalized());
+      } catch (DateTimeException e) {
+        // Not a time zone: keep reading the vector as GMT
+      }
+    }
+    return timeZone;
   }
 
   protected static boolean getVectorIsZoned(TimeStampVector vector) {
     ArrowType.Timestamp arrowType =
         (ArrowType.Timestamp) vector.getField().getFieldType().getType();
 
-    return arrowType.getTimezone() != null;
+    // The Arrow format treats an empty time zone like an unset one
+    return arrowType.getTimezone() != null && !arrowType.getTimezone().isEmpty();
   }
 }

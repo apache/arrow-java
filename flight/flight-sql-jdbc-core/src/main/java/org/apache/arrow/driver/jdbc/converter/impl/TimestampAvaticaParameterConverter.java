@@ -50,14 +50,18 @@ public class TimestampAvaticaParameterConverter extends BaseAvaticaParameterConv
       return true;
     }
     final ArrowType.Timestamp type = (ArrowType.Timestamp) vector.getField().getType();
-    final Instant instant = toInstant(typedValue.toLocal(), type.getTimezone());
+    // The Arrow format treats an empty time zone like an unset one
+    final String timeZone =
+        type.getTimezone() == null || type.getTimezone().isEmpty() ? null : type.getTimezone();
+    final Instant instant = toInstant(typedValue.toLocal(), timeZone);
     ((TimeStampVector) vector).setSafe(index, toVectorValue(instant, type));
     return true;
   }
 
   /**
    * Converts the parameter value to the instant to store in the vector. For a vector without a time
-   * zone, this is the wall-clock time of the value as if it was in UTC.
+   * zone ({@code vectorTimeZone} is null), this is the wall-clock time of the value as if it was in
+   * UTC.
    */
   private static Instant toInstant(Object value, String vectorTimeZone) {
     if (value instanceof LocalDateTime) {
