@@ -24,6 +24,7 @@ import java.util.Iterator;
 import java.util.List;
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
+import org.apache.arrow.util.AutoCloseables;
 import org.apache.arrow.util.Collections2;
 import org.apache.arrow.vector.BaseVariableWidthViewVector;
 import org.apache.arrow.vector.ExtensionTypeVector;
@@ -85,35 +86,43 @@ public class StructVectorLoader {
    */
   public StructVector load(BufferAllocator allocator, ArrowRecordBatch recordBatch) {
     StructVector result = StructVector.emptyWithDuplicates("", allocator);
-    result.initializeChildrenFromFields(this.schema.getFields());
+    try {
+      result.initializeChildrenFromFields(this.schema.getFields());
 
-    Iterator<ArrowBuf> buffers = recordBatch.getBuffers().iterator();
-    Iterator<ArrowFieldNode> nodes = recordBatch.getNodes().iterator();
-    CompressionUtil.CodecType codecType =
-        CompressionUtil.CodecType.fromCompressionType(recordBatch.getBodyCompression().getCodec());
-    decompressionNeeded = codecType != CompressionUtil.CodecType.NO_COMPRESSION;
-    CompressionCodec codec =
-        decompressionNeeded ? factory.createCodec(codecType) : NoCompressionCodec.INSTANCE;
-    Iterator<Long> variadicBufferCounts = Collections.emptyIterator();
-    if (recordBatch.getVariadicBufferCounts() != null
-        && !recordBatch.getVariadicBufferCounts().isEmpty()) {
-      variadicBufferCounts = recordBatch.getVariadicBufferCounts().iterator();
+      Iterator<ArrowBuf> buffers = recordBatch.getBuffers().iterator();
+      Iterator<ArrowFieldNode> nodes = recordBatch.getNodes().iterator();
+      CompressionUtil.CodecType codecType =
+          CompressionUtil.CodecType.fromCompressionType(
+              recordBatch.getBodyCompression().getCodec());
+      decompressionNeeded = codecType != CompressionUtil.CodecType.NO_COMPRESSION;
+      CompressionCodec codec =
+          decompressionNeeded ? factory.createCodec(codecType) : NoCompressionCodec.INSTANCE;
+      Iterator<Long> variadicBufferCounts = Collections.emptyIterator();
+      if (recordBatch.getVariadicBufferCounts() != null
+          && !recordBatch.getVariadicBufferCounts().isEmpty()) {
+        variadicBufferCounts = recordBatch.getVariadicBufferCounts().iterator();
+      }
+      for (FieldVector fieldVector : result.getChildrenFromFields()) {
+        loadBuffers(
+            fieldVector, fieldVector.getField(), buffers, nodes, codec, variadicBufferCounts);
+      }
+      result.loadFieldBuffers(
+          new ArrowFieldNode(recordBatch.getLength(), 0), Collections.singletonList(null));
+      if (nodes.hasNext() || buffers.hasNext() || variadicBufferCounts.hasNext()) {
+        throw new IllegalArgumentException(
+            "not all nodes, buffers and variadicBufferCounts were consumed. nodes: "
+                + Collections2.toString(nodes)
+                + " buffers: "
+                + Collections2.toString(buffers)
+                + " variadicBufferCounts: "
+                + Collections2.toString(variadicBufferCounts));
+      }
+      return result;
+    } catch (RuntimeException | Error e) {
+      // the caller never sees the vector, so release what the fields loaded so far hold
+      AutoCloseables.close(e, result);
+      throw e;
     }
-    for (FieldVector fieldVector : result.getChildrenFromFields()) {
-      loadBuffers(fieldVector, fieldVector.getField(), buffers, nodes, codec, variadicBufferCounts);
-    }
-    result.loadFieldBuffers(
-        new ArrowFieldNode(recordBatch.getLength(), 0), Collections.singletonList(null));
-    if (nodes.hasNext() || buffers.hasNext() || variadicBufferCounts.hasNext()) {
-      throw new IllegalArgumentException(
-          "not all nodes, buffers and variadicBufferCounts were consumed. nodes: "
-              + Collections2.toString(nodes)
-              + " buffers: "
-              + Collections2.toString(buffers)
-              + " variadicBufferCounts: "
-              + Collections2.toString(variadicBufferCounts));
-    }
-    return result;
   }
 
   private void loadBuffers(
@@ -138,19 +147,17 @@ public class StructVectorLoader {
     }
     int bufferLayoutCount =
         (int) (variadicBufferLayoutCount + TypeLayout.getTypeBufferCount(field.getType()));
+    // when decompressing, each entry carries a reference of this method's own, given back below
     List<ArrowBuf> ownBuffers = new ArrayList<>(bufferLayoutCount);
     try {
       for (int j = 0; j < bufferLayoutCount; j++) {
-        ArrowBuf nextBuf = buffers.next();
-        // for vectors without nulls, the buffer is empty, so there is no need to
-        // decompress it.
-        ArrowBuf bufferToAdd =
-            nextBuf.writerIndex() > 0 ? codec.decompress(vector.getAllocator(), nextBuf) : nextBuf;
-        ownBuffers.add(bufferToAdd);
-        if (decompressionNeeded) {
-          // decompression performed
-          nextBuf.getReferenceManager().retain();
+        if (!buffers.hasNext()) {
+          throw new IllegalArgumentException(
+              "no more buffers for field " + field + ". Expected " + bufferLayoutCount);
         }
+        ArrowBuf nextBuf = buffers.next();
+        ownBuffers.add(
+            decompressionNeeded ? decompress(nextBuf, codec, vector.getAllocator()) : nextBuf);
       }
       try {
         vector.loadFieldBuffers(fieldNode, ownBuffers);
@@ -158,13 +165,19 @@ public class StructVectorLoader {
         throw new IllegalArgumentException(
             "Could not load buffers for field " + field + ". error message: " + e.getMessage(), e);
       }
-    } finally {
-      // the reference this method holds on each buffer, taken by decompress() or by the retain()
-      // above, is given back whether or not the field loaded; on success the vector holds its own
+    } catch (RuntimeException | Error e) {
       if (decompressionNeeded) {
-        for (ArrowBuf buf : ownBuffers) {
-          buf.close();
-        }
+        AutoCloseables.close(e, ownBuffers);
+      }
+      throw e;
+    }
+    if (decompressionNeeded) {
+      // the vector took its own references on the buffers it loaded
+      try {
+        AutoCloseables.close(ownBuffers);
+      } catch (Exception e) {
+        throw new IllegalArgumentException(
+            "Could not load buffers for field " + field + ". error message: " + e.getMessage(), e);
       }
     }
     List<Field> children = field.getChildren();
@@ -180,6 +193,29 @@ public class StructVectorLoader {
         FieldVector fieldVector = childrenFromFields.get(i);
         loadBuffers(fieldVector, child, buffers, nodes, codec, variadicBufferCounts);
       }
+    }
+  }
+
+  /**
+   * Decompresses a buffer of the batch. The returned buffer carries a reference the caller must
+   * release, and the batch keeps its own reference on {@code compressed}.
+   */
+  private static ArrowBuf decompress(
+      ArrowBuf compressed, CompressionCodec codec, BufferAllocator allocator) {
+    // decompress() consumes a reference on the buffer it is given, releasing it or handing it to
+    // the slice it returns, and the batch may hold the only one (a batch built by VectorUnloader
+    // does), so take one for it first.
+    compressed.getReferenceManager().retain();
+    // for vectors without nulls, the buffer is empty, so there is no need to decompress it.
+    if (compressed.writerIndex() == 0) {
+      return compressed;
+    }
+    try {
+      return codec.decompress(allocator, compressed);
+    } catch (RuntimeException | Error e) {
+      // AbstractCompressionCodec does not release its input when it throws
+      AutoCloseables.close(e, compressed);
+      throw e;
     }
   }
 }

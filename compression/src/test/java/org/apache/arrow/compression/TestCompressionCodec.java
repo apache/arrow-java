@@ -129,6 +129,49 @@ class TestCompressionCodec {
     assertEquals(0, allocator.getAllocatedMemory());
   }
 
+  /** A field that fails to load after its buffers were decompressed gives those buffers back. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testFieldLoadFailureReleasesDecompressedBuffers(boolean useZstd) {
+    final CompressionCodec codec = useZstd ? new ZstdCompressionCodec() : new Lz4CompressionCodec();
+    final Schema schema =
+        new Schema(Collections.singletonList(Field.nullable("strings", ArrowType.Utf8.INSTANCE)));
+    try (VectorSchemaRoot source = VectorSchemaRoot.create(schema, allocator);
+        VectorSchemaRoot target = VectorSchemaRoot.create(schema, allocator)) {
+      final VarCharVector strings = (VarCharVector) source.getVector(0);
+      final byte[] value = new byte[512];
+      Arrays.fill(value, (byte) ' ');
+      for (int i = 0; i < 64; i++) {
+        strings.setSafe(i, value);
+      }
+      source.setRowCount(64);
+
+      try (ArrowRecordBatch unloaded =
+              new VectorUnloader(source, /*includeNullCount*/ true, codec, /*alignBuffers*/ true)
+                  .getRecordBatch();
+          // no validity buffer with a null count that is neither 0 nor the length: the offsets
+          // and data decompress, then loadFieldBuffers rejects the field
+          ArrowRecordBatch batch =
+              new ArrowRecordBatch(
+                  64,
+                  Collections.singletonList(new ArrowFieldNode(64, 3)),
+                  Arrays.asList(
+                      allocator.getEmpty(),
+                      unloaded.getBuffers().get(1),
+                      unloaded.getBuffers().get(2)),
+                  unloaded.getBodyCompression())) {
+        final long allocatedBefore = allocator.getAllocatedMemory();
+        final VectorLoader loader = new VectorLoader(target, CommonsCompressionFactory.INSTANCE);
+
+        final IllegalArgumentException e =
+            assertThrows(IllegalArgumentException.class, () -> loader.load(batch));
+        assertTrue(e.getMessage().contains("Could not load buffers for field strings"));
+        assertEquals(allocatedBefore, allocator.getAllocatedMemory());
+      }
+    }
+    assertEquals(0, allocator.getAllocatedMemory());
+  }
+
   /**
    * Writes a compressed batch of the given schema as IPC and reads it back with the compressed
    * payload of its last buffer overwritten, so that buffer fails to decompress after the ones
@@ -489,6 +532,30 @@ class TestCompressionCodec {
                               assertNotEquals(0, buf.getReferenceManager().getRefCount());
                             });
                   });
+        });
+  }
+
+  /**
+   * A batch built by {@link VectorUnloader} holds the only reference to each compressed buffer, so
+   * loading it must not let decompression release that reference before the loader retains it.
+   */
+  @ParameterizedTest
+  @MethodSource("codecTypes")
+  void testLoadUnloadedCompressedBatch(CompressionUtil.CodecType codec) {
+    withRoot(
+        codec,
+        (factory, root) -> {
+          final VectorUnloader unloader =
+              new VectorUnloader(
+                  root, /*includeNullCount*/
+                  true,
+                  factory.createCodec(codec), /*alignBuffers*/
+                  true);
+          try (ArrowRecordBatch batch = unloader.getRecordBatch();
+              VectorSchemaRoot target = VectorSchemaRoot.create(root.getSchema(), allocator)) {
+            new VectorLoader(target, factory).load(batch);
+            assertEquals(root.contentToTSVString(), target.contentToTSVString());
+          }
         });
   }
 
