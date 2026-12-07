@@ -142,6 +142,16 @@ public class MessageSerializerTest {
   }
 
   @Test
+  public void testReadMessageWithTruncatedLengthAfterContinuationToken() {
+    // A continuation token (0xFFFFFFFF) followed by a partial length prefix: the stream is
+    // truncated, not cleanly ended.
+    byte[] bytes =
+        new byte[] {(byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0x04, (byte) 0x00};
+    ReadChannel in = new ReadChannel(Channels.newChannel(new ByteArrayInputStream(bytes)));
+    assertThrows(IOException.class, () -> MessageSerializer.readMessage(in));
+  }
+
+  @Test
   public void testReadMessageRejectsNegativeLength() {
     // Little-endian prefix encoding a negative message length (-5), which is not the
     // continuation token.
