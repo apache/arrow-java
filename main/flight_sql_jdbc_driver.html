@@ -318,7 +318,8 @@ authenticate using the username <code class="docutils literal notranslate"><span
 <li><p><strong>PORT</strong> is the port of the Flight SQL service.</p></li>
 </ul>
 <p>Additional options can be passed as query parameters. Parameter names are
-case-sensitive. The supported parameters are:</p>
+case-insensitive: for example, <code class="docutils literal notranslate"><span class="pre">useEncryption</span></code> and <code class="docutils literal notranslate"><span class="pre">useencryption</span></code> are
+the same parameter. The supported parameters are:</p>
 <div class="table-wrapper docutils container">
 <table class="docutils align-default">
 <thead>
@@ -428,6 +429,23 @@ Other locations are skipped, and the query fails with an
 <code class="docutils literal notranslate"><span class="pre">retainCookies</span></code> and <code class="docutils literal notranslate"><span class="pre">retainAuth</span></code> have no effect when this is
 false. Set this to false when the server is not trusted to choose
 which hosts the driver connects to and sends credentials to.</p></td>
+</tr>
+<tr class="row-even"><td><p>catalog</p></td>
+<td><p>null</p></td>
+<td><p>The catalog to use for the session. When set, the driver sets the
+<code class="docutils literal notranslate"><span class="pre">catalog</span></code> session option on the server when connecting, and the
+connection fails if the server does not accept it.</p></td>
+</tr>
+<tr class="row-odd"><td><p>connectTimeoutMs</p></td>
+<td><p>10000</p></td>
+<td><p>The timeout, in milliseconds, for opening the network connection to
+the server and to the endpoint locations it returns.</p></td>
+</tr>
+<tr class="row-even"><td><p>useClientCache</p></td>
+<td><p>true</p></td>
+<td><p>Whether to remember, for 10 minutes, the endpoint locations that
+could not be reached because of a network error, and try them after
+the endpoint’s other locations. The cache is kept per connection.</p></td>
 </tr>
 </tbody>
 </table>
