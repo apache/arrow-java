@@ -38,6 +38,7 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
+import java.sql.SQLDataException;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.sql.Statement;
@@ -77,6 +78,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.function.Executable;
 
 public class ResultSetTest {
   private static final Random RANDOM = new Random(10);
@@ -1071,6 +1073,11 @@ public class ResultSetTest {
     }
   }
 
+  private static void assertOutOfRange(final Executable getter, final String label) {
+    final SQLDataException exception = assertThrows(SQLDataException.class, getter, label);
+    assertEquals("22003", exception.getSQLState(), label);
+  }
+
   /**
    * Unsigned values read through the driver must match the value the server sent, including those
    * with the type's sign bit set and UInt64 values above {@link Long#MAX_VALUE}.
@@ -1096,8 +1103,24 @@ public class ResultSetTest {
           if (column < row.length) {
             // UInt64 values above Long.MAX_VALUE don't fit a long.
             assertEquals(Long.parseLong(expected), resultSet.getLong(column), label);
+          } else {
+            assertOutOfRange(() -> resultSet.getLong(row.length), label);
           }
         }
+        // getObject returns a class wide enough for the value; every value here overflows the
+        // getter for the column's own JDBC type (getByte for UInt8, getShort for UInt16, ...).
+        assertEquals(Integer.valueOf(row[0]), resultSet.getObject(1));
+        assertEquals(Integer.valueOf(row[0]), resultSet.getObject("u8"));
+        assertOutOfRange(() -> resultSet.getByte(1), "u8");
+        assertEquals(Integer.valueOf(row[1]), resultSet.getObject(2));
+        assertEquals(Integer.valueOf(row[1]), resultSet.getObject("u16"));
+        assertOutOfRange(() -> resultSet.getShort(2), "u16");
+        assertEquals(Long.valueOf(row[2]), resultSet.getObject(3));
+        assertEquals(Long.valueOf(row[2]), resultSet.getObject("u32"));
+        assertOutOfRange(() -> resultSet.getInt(3), "u32");
+        assertOutOfRange(() -> resultSet.getObject(4), "u64");
+        assertOutOfRange(() -> resultSet.getObject("u64"), "u64");
+        assertOutOfRange(() -> resultSet.getObject(4, Long.class), "u64");
       }
       assertFalse(resultSet.next());
     }

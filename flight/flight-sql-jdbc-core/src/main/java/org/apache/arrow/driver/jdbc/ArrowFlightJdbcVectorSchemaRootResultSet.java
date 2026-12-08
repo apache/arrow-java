@@ -24,6 +24,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TimeZone;
+import org.apache.arrow.driver.jdbc.accessor.impl.numeric.ArrowFlightJdbcBaseIntVectorAccessor;
 import org.apache.arrow.driver.jdbc.utils.ConvertUtils;
 import org.apache.arrow.util.AutoCloseables;
 import org.apache.arrow.vector.VectorSchemaRoot;
@@ -107,7 +108,8 @@ public class ArrowFlightJdbcVectorSchemaRootResultSet extends AvaticaResultSet {
 
   /**
    * The default method in AvaticaResultSet does not properly handle TIMESTASMP_WITH_TIMEZONE, so we
-   * override here to add support.
+   * override here to add support. Integer columns are read through their accessor, which returns a
+   * class wide enough for unsigned values instead of the same-width signed one.
    *
    * @param columnIndex the first column is 1, the second is 2, ...
    * @return Object
@@ -127,6 +129,8 @@ public class ArrowFlightJdbcVectorSchemaRootResultSet extends AvaticaResultSet {
     ColumnMetaData metaData = columnMetaDataList.get(columnIndex - 1);
     if (metaData.type.id == Types.TIMESTAMP_WITH_TIMEZONE) {
       return accessor.getTimestamp(localCalendar);
+    } else if (accessor instanceof ArrowFlightJdbcBaseIntVectorAccessor) {
+      return accessor.getObject();
     } else {
       return AvaticaSite.get(accessor, metaData.type.id, true, localCalendar);
     }

@@ -220,6 +220,8 @@ public final class CoreMockedSqlProducers {
             root.setRowCount(UNSIGNED_VALUES.length);
             listener.start(root);
             listener.putNext();
+          } catch (final Throwable throwable) {
+            listener.error(throwable);
           } finally {
             listener.completed();
           }
@@ -481,14 +483,14 @@ public final class CoreMockedSqlProducers {
 
     final long[] expectedIds = new long[expectedRowCount];
     final List<String> expectedNames = new ArrayList<>(expectedRowCount);
-    final int[] expectedAges = new int[expectedRowCount];
+    final long[] expectedAges = new long[expectedRowCount];
     final double[] expectedSalaries = new double[expectedRowCount];
     final List<Date> expectedHireDates = new ArrayList<>(expectedRowCount);
     final List<Timestamp> expectedLastSales = new ArrayList<>(expectedRowCount);
 
     final long[] actualIds = new long[expectedRowCount];
     final List<String> actualNames = new ArrayList<>(expectedRowCount);
-    final int[] actualAges = new int[expectedRowCount];
+    final long[] actualAges = new long[expectedRowCount];
     final double[] actualSalaries = new double[expectedRowCount];
     final List<Date> actualHireDates = new ArrayList<>(expectedRowCount);
     final List<Timestamp> actualLastSales = new ArrayList<>(expectedRowCount);
@@ -498,14 +500,15 @@ public final class CoreMockedSqlProducers {
     for (; resultSet.next(); actualRowCount++) {
       expectedIds[actualRowCount] = (long) Integer.MAX_VALUE + 1 + actualRowCount;
       expectedNames.add(format("Test Name #%d", actualRowCount));
-      expectedAges[actualRowCount] = (int) Short.MAX_VALUE + 1 + actualRowCount;
+      expectedAges[actualRowCount] = (long) Short.MAX_VALUE + 1 + actualRowCount;
       expectedSalaries[actualRowCount] = Math.scalb((double) actualRowCount / 2, actualRowCount);
       expectedHireDates.add(new Date(86_400_000L * actualRowCount));
       expectedLastSales.add(new Timestamp(Long.MAX_VALUE - actualRowCount));
 
       actualIds[actualRowCount] = (long) resultSet.getObject(1);
       actualNames.add((String) resultSet.getObject(2));
-      actualAges[actualRowCount] = (int) resultSet.getObject(3);
+      // Age is UInt32, read as Long.
+      actualAges[actualRowCount] = (long) resultSet.getObject(3);
       actualSalaries[actualRowCount] = (double) resultSet.getObject(4);
       actualHireDates.add((Date) resultSet.getObject(5));
       actualLastSales.add((Timestamp) resultSet.getObject(6));
