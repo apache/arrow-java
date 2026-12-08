@@ -156,7 +156,7 @@ public class ArrowFlightJdbcDriverTest {
     }
   }
 
-  private static <RequestT, ResponseT> ServerServiceDefinition stalledLoginService(
+  static <RequestT, ResponseT> ServerServiceDefinition stalledLoginService(
       MethodDescriptor<RequestT, ResponseT> method,
       CountDownLatch started,
       CountDownLatch cancelled) {
