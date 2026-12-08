@@ -18,8 +18,15 @@ package org.apache.arrow.memory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntConsumer;
 import org.junit.jupiter.api.Test;
 
 public class TestAccountant {
@@ -71,6 +78,105 @@ public class TestAccountant {
 
     assertEquals(0, parent.getAllocatedMemory());
     assertEquals(parent.getLimit() - parent.getAllocatedMemory(), parent.getHeadroom());
+  }
+
+  @Test
+  public void concurrentRefusedAllocationDoesNotStarveFittingAllocations() throws Exception {
+    final Accountant root = new Accountant(null, "root", 0, 1000);
+    assertEquals(AllocationOutcome.Status.SUCCESS, root.allocateBytes(100).getStatus());
+    final AtomicInteger spuriousFailures = new AtomicInteger();
+
+    runConcurrent(
+        4,
+        2000,
+        t -> {
+          for (int i = 0; i < 50; i++) {
+            long size = (t == 0) ? 1000 : 64;
+            AllocationOutcome outcome = root.allocateBytes(size);
+            if (outcome.isOk()) {
+              root.releaseBytes(size);
+            } else if (t != 0) {
+              spuriousFailures.incrementAndGet();
+            }
+          }
+        });
+
+    root.releaseBytes(100);
+    root.close();
+    assertEquals(0, root.getAllocatedMemory());
+    assertEquals(0, spuriousFailures.get());
+  }
+
+  @Test
+  public void concurrentParentRejectionPreservesChildReservationAndParentLimit() throws Exception {
+    final Accountant parent = new Accountant(null, "parent", 0, 500);
+    final Accountant child = new Accountant(parent, "child", 400, 1000);
+    final Accountant sibling = new Accountant(parent, "sibling", 0, 1000);
+    final AtomicInteger spuriousFailures = new AtomicInteger();
+
+    runConcurrent(
+        4,
+        2000,
+        t -> {
+          for (int i = 0; i < 20; i++) {
+            if (t == 0) {
+              AllocationOutcome outcome = child.allocateBytes(600);
+              if (outcome.isOk()) {
+                child.releaseBytes(600);
+              }
+            } else if (t == 1) {
+              AllocationOutcome outcome = sibling.allocateBytes(100);
+              if (outcome.isOk()) {
+                sibling.releaseBytes(100);
+              }
+            } else {
+              AllocationOutcome outcome = child.allocateBytes(64);
+              if (outcome.isOk()) {
+                child.releaseBytes(64);
+              } else {
+                spuriousFailures.incrementAndGet();
+              }
+            }
+          }
+        });
+
+    assertEquals(0, spuriousFailures.get());
+    assertFalse(parent.isOverLimit());
+    assertTrue(parent.getPeakMemoryAllocation() <= parent.getLimit());
+    assertEquals(0, child.getAllocatedMemory());
+    assertEquals(0, sibling.getAllocatedMemory());
+    assertEquals(400, parent.getAllocatedMemory());
+    child.close();
+    sibling.close();
+    parent.close();
+    assertEquals(0, parent.getAllocatedMemory());
+  }
+
+  private void runConcurrent(int threads, int rounds, IntConsumer task) throws Exception {
+    final CyclicBarrier barrier = new CyclicBarrier(threads);
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    final Thread[] workers = new Thread[threads];
+    for (int t = 0; t < threads; t++) {
+      final int threadId = t;
+      workers[t] =
+          new Thread(
+              () -> {
+                try {
+                  for (int r = 0; r < rounds && failure.get() == null; r++) {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    task.accept(threadId);
+                  }
+                } catch (Throwable e) {
+                  failure.compareAndSet(null, e);
+                  barrier.reset();
+                }
+              });
+      workers[t].start();
+    }
+    for (Thread worker : workers) {
+      worker.join();
+    }
+    assertNull(failure.get());
   }
 
   private void ensureAccurateReservations(Accountant outsideParent) {
