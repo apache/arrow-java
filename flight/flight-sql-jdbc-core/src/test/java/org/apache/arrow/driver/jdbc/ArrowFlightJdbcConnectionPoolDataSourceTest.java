@@ -16,20 +16,31 @@
  */
 package org.apache.arrow.driver.jdbc;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.grpc.Attributes;
+import io.grpc.Server;
+import io.grpc.ServerBuilder;
+import io.grpc.ServerTransportFilter;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.sql.Statement;
 import java.util.Collections;
+import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import javax.sql.PooledConnection;
 import org.apache.arrow.driver.jdbc.authentication.UserPasswordAuthentication;
 import org.apache.arrow.driver.jdbc.utils.ConnectionWrapper;
 import org.apache.arrow.driver.jdbc.utils.MockFlightSqlProducer;
+import org.apache.arrow.flight.impl.FlightServiceGrpc;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.IntVector;
@@ -40,6 +51,7 @@ import org.apache.arrow.vector.types.pojo.Schema;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 public class ArrowFlightJdbcConnectionPoolDataSourceTest {
@@ -235,5 +247,49 @@ public class ArrowFlightJdbcConnectionPoolDataSourceTest {
     assertNotSame(
         connection.unwrap(ArrowFlightConnection.class),
         connection2.unwrap(ArrowFlightConnection.class));
+  }
+
+  // JDBC ConnectionPoolDataSource inherits CommonDataSource login timeout; opening a new physical
+  // connection must enforce it, cancel the login RPC, close transport, and throw
+  // SQLTimeoutException (issue 1267).
+  @Test
+  @Timeout(15)
+  public void testConnectionPoolDataSourceHonorsLoginTimeout() throws Exception {
+    final CountDownLatch loginRpcStarted = new CountDownLatch(1);
+    final CountDownLatch loginRpcCancelled = new CountDownLatch(1);
+    final CountDownLatch transportClosed = new CountDownLatch(1);
+    final Server server =
+        ServerBuilder.forPort(0)
+            .addTransportFilter(
+                new ServerTransportFilter() {
+                  @Override
+                  public void transportTerminated(Attributes transportAttributes) {
+                    transportClosed.countDown();
+                  }
+                })
+            .addService(
+                ArrowFlightJdbcDriverTest.stalledLoginService(
+                    FlightServiceGrpc.getHandshakeMethod(), loginRpcStarted, loginRpcCancelled))
+            .build()
+            .start();
+    final Properties properties = new Properties();
+    properties.put("host", "localhost");
+    properties.put("port", server.getPort());
+    properties.put("useEncryption", false);
+    properties.setProperty("user", "user");
+    properties.setProperty("password", "pass");
+    try (ArrowFlightJdbcConnectionPoolDataSource poolDataSource =
+        ArrowFlightJdbcConnectionPoolDataSource.createNewDataSource(properties)) {
+      assertEquals(0, poolDataSource.getLoginTimeout());
+      poolDataSource.setLoginTimeout(2);
+      assertEquals(2, poolDataSource.getLoginTimeout());
+
+      assertThrows(SQLTimeoutException.class, poolDataSource::getPooledConnection);
+      assertEquals(0, loginRpcStarted.getCount(), "The server should have received the login RPC");
+      assertTrue(loginRpcCancelled.await(5, TimeUnit.SECONDS), "The login RPC should be cancelled");
+      assertTrue(transportClosed.await(5, TimeUnit.SECONDS), "The client channel should close");
+    } finally {
+      server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+    }
   }
 }

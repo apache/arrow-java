@@ -20,7 +20,6 @@ import static org.apache.arrow.driver.jdbc.utils.ArrowFlightConnectionConfigImpl
 
 import java.io.PrintWriter;
 import java.sql.SQLException;
-import java.sql.SQLFeatureNotSupportedException;
 import java.util.Properties;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
@@ -32,6 +31,7 @@ public class ArrowFlightJdbcDataSource implements DataSource {
   private final Properties properties;
   private final ArrowFlightConnectionConfigImpl config;
   private PrintWriter logWriter;
+  private volatile int loginTimeout;
 
   /** Instantiates a new DataSource. */
   protected ArrowFlightJdbcDataSource(
@@ -87,7 +87,7 @@ public class ArrowFlightJdbcDataSource implements DataSource {
   public ArrowFlightConnection getConnection(final String username, final String password)
       throws SQLException {
     final Properties properties = getProperties(username, password);
-    return new ArrowFlightJdbcDriver().connect(config.url(), properties, 0);
+    return new ArrowFlightJdbcDriver().connect(config.url(), properties, getLoginTimeout());
   }
 
   @Override
@@ -112,12 +112,15 @@ public class ArrowFlightJdbcDataSource implements DataSource {
 
   @Override
   public void setLoginTimeout(int timeout) throws SQLException {
-    throw new SQLFeatureNotSupportedException("Setting Login timeout is not supported.");
+    if (timeout < 0) {
+      throw new SQLException("Login timeout must not be negative: " + timeout);
+    }
+    this.loginTimeout = timeout;
   }
 
   @Override
   public int getLoginTimeout() {
-    return 0;
+    return this.loginTimeout;
   }
 
   @Override

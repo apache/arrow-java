@@ -113,7 +113,13 @@ public final class ArrowFlightConnection extends AvaticaConnection {
       return new ArrowFlightConnection(
           driver, factory, url, properties, config, allocator, clientHandler);
     } catch (SQLException | RuntimeException | Error e) {
-      AutoCloseables.close(e, clientHandler, allocator);
+      final ArrayList<AutoCloseable> closeables = new ArrayList<>();
+      closeables.add(clientHandler);
+      if (allocator != null) {
+        closeables.addAll(allocator.getChildAllocators());
+        closeables.add(allocator);
+      }
+      AutoCloseables.close(e, closeables);
       throw e;
     }
   }
