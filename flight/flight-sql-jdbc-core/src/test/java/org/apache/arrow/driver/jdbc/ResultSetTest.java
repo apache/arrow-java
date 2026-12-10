@@ -1013,6 +1013,45 @@ public class ResultSetTest {
   }
 
   @Test
+  public void testBatchMetadataAfterCloseOnCompletion() throws Exception {
+    final Schema schema =
+        new Schema(Collections.singletonList(Field.nullable("id", Types.MinorType.INT.getType())));
+    final String query = "select trailer with close on completion";
+    PRODUCER.addSelectQuery(
+        query,
+        schema,
+        List.of(
+            listener -> {
+              try (BufferAllocator allocator = new RootAllocator();
+                  VectorSchemaRoot data = VectorSchemaRoot.create(schema, allocator)) {
+                listener.start(data);
+                ((IntVector) data.getVector(0)).setSafe(0, 10);
+                data.setRowCount(1);
+                listener.putNext();
+                listener.putMetadata(metadata(allocator, 99));
+              } finally {
+                listener.completed();
+              }
+            }));
+    try (Statement statement = connection.createStatement()) {
+      statement.closeOnCompletion();
+      try (ResultSet result = statement.executeQuery(query)) {
+        ArrowFlightJdbcFlightStreamResultSet flight =
+            result.unwrap(ArrowFlightJdbcFlightStreamResultSet.class);
+        assertTrue(result.next());
+        assertFalse(result.next());
+        assertTrue(statement.isClosed());
+        assertTrue(result.isClosed());
+        List<byte[]> trailers = flight.getLatestMetadataByEndpoint();
+        assertEquals(1, trailers.size());
+        assertArrayEquals(new byte[] {99}, trailers.get(0));
+        trailers.get(0)[0] = 0;
+        assertArrayEquals(new byte[] {99}, flight.getLatestMetadataByEndpoint().get(0));
+      }
+    }
+  }
+
+  @Test
   public void testResultSetAppMetadata() throws Exception {
     try (Statement statement = connection.createStatement();
         ResultSet resultSet =

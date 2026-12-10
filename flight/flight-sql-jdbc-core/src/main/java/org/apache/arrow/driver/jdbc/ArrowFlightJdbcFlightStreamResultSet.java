@@ -55,6 +55,7 @@ public final class ArrowFlightJdbcFlightStreamResultSet
   private final ArrowFlightConnection connection;
   private final FlightInfo flightInfo;
   private List<CloseableEndpointStreamPair> endpoints = List.of();
+  private List<byte[]> closedEndpointMetadata;
   private CloseableEndpointStreamPair currentEndpointData;
   private FlightEndpointDataQueue flightEndpointDataQueue;
   private volatile boolean cancelled;
@@ -201,10 +202,18 @@ public final class ArrowFlightJdbcFlightStreamResultSet
    * endpoint. Each data or metadata-only message carrying metadata replaces the previous value.
    *
    * <p>The driver may read ahead on other endpoints. After {@link #next()} has reached the end of
-   * all streams, the entries include any trailers, even from endpoints with no rows. Retrieve them
-   * before closing the result set.
+   * all streams, the entries include any trailers, even from endpoints with no rows. The last
+   * values read remain available after the result set closes, including when the statement uses
+   * {@link java.sql.Statement#closeOnCompletion()}.
    */
-  public List<byte[]> getLatestMetadataByEndpoint() {
+  public synchronized List<byte[]> getLatestMetadataByEndpoint() {
+    if (closedEndpointMetadata != null) {
+      final List<byte[]> metadata = new ArrayList<>(closedEndpointMetadata.size());
+      for (byte[] value : closedEndpointMetadata) {
+        metadata.add(value == null ? null : value.clone());
+      }
+      return metadata;
+    }
     final List<byte[]> metadata = new ArrayList<>(endpoints.size());
     for (CloseableEndpointStreamPair endpoint : endpoints) {
       metadata.add(endpoint.getLatestMetadata());
@@ -308,7 +317,10 @@ public final class ArrowFlightJdbcFlightStreamResultSet
     } catch (final Exception e) {
       throw new RuntimeException(e);
     } finally {
-      endpoints = List.of();
+      if (closedEndpointMetadata == null) {
+        closedEndpointMetadata = getLatestMetadataByEndpoint();
+        endpoints = List.of();
+      }
       super.close();
     }
   }
