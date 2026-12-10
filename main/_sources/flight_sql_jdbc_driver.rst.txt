@@ -108,9 +108,11 @@ the same parameter. The supported parameters are:
 
    * - trustStore
      - null
-     - When TLS is enabled, the path to the certificate store. Blank values
-       are treated as unset. Takes precedence over ``useSystemTrustStore``,
-       and is ignored when ``tlsRootCerts`` is set.
+     - When TLS is enabled, the path to the certificate store. Every
+       certificate entry in the store is trusted and private key entries are
+       ignored, so the store must contain at least one certificate entry.
+       Blank values are treated as unset. Takes precedence over
+       ``useSystemTrustStore``, and is ignored when ``tlsRootCerts`` is set.
 
    * - trustStorePassword
      - null

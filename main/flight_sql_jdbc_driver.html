@@ -347,9 +347,11 @@ the same parameter. The supported parameters are:</p>
 </tr>
 <tr class="row-even"><td><p>trustStore</p></td>
 <td><p>null</p></td>
-<td><p>When TLS is enabled, the path to the certificate store. Blank values
-are treated as unset. Takes precedence over <code class="docutils literal notranslate"><span class="pre">useSystemTrustStore</span></code>,
-and is ignored when <code class="docutils literal notranslate"><span class="pre">tlsRootCerts</span></code> is set.</p></td>
+<td><p>When TLS is enabled, the path to the certificate store. Every
+certificate entry in the store is trusted and private key entries are
+ignored, so the store must contain at least one certificate entry.
+Blank values are treated as unset. Takes precedence over
+<code class="docutils literal notranslate"><span class="pre">useSystemTrustStore</span></code>, and is ignored when <code class="docutils literal notranslate"><span class="pre">tlsRootCerts</span></code> is set.</p></td>
 </tr>
 <tr class="row-odd"><td><p>trustStorePassword</p></td>
 <td><p>null</p></td>
