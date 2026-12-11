@@ -290,6 +290,12 @@ public class FlightServer implements AutoCloseable {
               "Scheme is not supported: " + location.getUri().getScheme());
       }
 
+      if (certChain == null && mTlsCACert != null) {
+        closeMTlsCACert();
+        throw new IllegalArgumentException(
+            "Must provide a certificate and key to verify clients via mTLS");
+      }
+
       if (certChain != null) {
         SslContextBuilder sslContextBuilder = GrpcSslContexts.forServer(certChain, key);
 
