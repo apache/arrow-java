@@ -48,6 +48,14 @@ public class CDataDictionaryProvider implements DictionaryProvider, AutoCloseabl
     }
   }
 
+  long nextDictionaryId() {
+    long maxId = -1L;
+    for (long id : map.keySet()) {
+      maxId = Math.max(maxId, id);
+    }
+    return Math.incrementExact(maxId);
+  }
+
   @Override
   public final Set<Long> getDictionaryIds() {
     return map.keySet();
