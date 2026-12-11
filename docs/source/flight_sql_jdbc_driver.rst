@@ -242,6 +242,63 @@ timeout; each ``ArrowFlightJdbcDataSource`` instance tracks its login timeout
 independently of ``DriverManager``. The ``connectTimeoutMs`` property
 separately controls the Netty socket connection timeout.
 
+Connecting Through a Proxy
+==========================
+
+By default, the driver uses the JVM proxy settings, such as the
+``https.proxyHost`` and ``https.proxyPort`` system properties. A proxy
+can instead be configured per connection with the following properties.
+They are only used when ``useProxy`` is enabled, in which case they
+take precedence over the JVM proxy settings. They also apply to the
+requests sent to the OAuth token endpoint, which are sent through the
+proxy, authenticating with ``proxyUser`` and ``proxyPassword`` if set,
+unless the token endpoint host matches ``nonProxyHosts``.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Parameter
+     - Default
+     - Description
+
+   * - useProxy
+     - false
+     - Whether to use the proxy configured by the properties below instead
+       of the JVM proxy settings
+
+   * - proxyHost
+     - null
+     - The host of the HTTP proxy. Required unless ``nonProxyHosts`` is ``*``
+
+   * - proxyPort
+     - null
+     - The port of the HTTP proxy. Required when ``proxyHost`` is set
+
+   * - proxyUser
+     - null
+     - The username for Basic authentication with the proxy
+
+   * - proxyPassword
+     - null
+     - The password for Basic authentication with the proxy
+
+   * - nonProxyHosts
+     - null
+     - Hosts that are connected to directly, bypassing the proxy, separated
+       by ``|``. ``*`` can be used as a wildcard, as in ``*.example.com``,
+       and ``*`` alone bypasses the proxy for every host
+
+In a connection URI, the ``|`` separator in ``nonProxyHosts`` must be
+URI-encoded as ``%7C``. For example, the following URI ::
+
+  jdbc:arrow-flight-sql://flight.example.com:443/?useProxy=true&proxyHost=proxy.example.com&proxyPort=3128&nonProxyHosts=localhost%7C*.internal
+
+connects through the proxy at ``proxy.example.com:3128``, except to
+``localhost`` and the hosts in the ``internal`` domain.
+
+To ignore the JVM proxy settings and connect directly, enable
+``useProxy`` and set ``nonProxyHosts`` to ``*``.
+
 OAuth 2.0 Authentication
 ========================
 

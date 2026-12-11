@@ -33,12 +33,18 @@ import static org.apache.arrow.driver.jdbc.utils.ArrowFlightConnectionConfigImpl
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Properties;
 import java.util.Random;
 import java.util.function.Function;
 import java.util.stream.Stream;
+import org.apache.arrow.driver.jdbc.client.utils.FlightProxyDetector;
 import org.apache.arrow.driver.jdbc.utils.ArrowFlightConnectionConfigImpl.ArrowFlightConnectionProperty;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -124,6 +130,57 @@ public final class ArrowFlightConnectionConfigImplTest {
   public void testBlankTlsRootCertsIsNull(String value) {
     properties.put(TLS_ROOT_CERTS.camelName(), value);
     assertThat(arrowFlightConnectionConfig.getTlsRootCertificatesPath(), is(nullValue()));
+  }
+
+  @Test
+  public void testProxyDetectorDisabledByDefault() throws SQLException {
+    properties.put("proxyHost", "localhost");
+    properties.put("proxyPort", "3128");
+
+    // The proxy properties are ignored unless useProxy is enabled.
+    assertNull(arrowFlightConnectionConfig.getProxyDetector());
+  }
+
+  @Test
+  public void testProxyDetectorEnabled() throws SQLException {
+    properties.put("useProxy", "true");
+    properties.put("proxyHost", "localhost");
+    properties.put("proxyPort", "3128");
+    properties.put("nonProxyHosts", "*.internal");
+
+    final FlightProxyDetector proxyDetector = arrowFlightConnectionConfig.getProxyDetector();
+
+    assertNotNull(proxyDetector);
+  }
+
+  @Test
+  public void testProxyDetectorEnabledWithoutHostFails() {
+    properties.put("useProxy", "true");
+
+    assertThrows(SQLException.class, arrowFlightConnectionConfig::getProxyDetector);
+  }
+
+  @Test
+  public void testInvalidProxyPort() {
+    properties.put("useProxy", "true");
+    properties.put("proxyHost", "localhost");
+    properties.put("proxyPort", "not-a-port");
+
+    assertThrows(SQLException.class, arrowFlightConnectionConfig::getProxyDetector);
+  }
+
+  @Test
+  public void testProxyPropertiesAreNotHeaders() {
+    properties.put("useProxy", "true");
+    properties.put("proxyHost", "localhost");
+    properties.put("proxyPort", "3128");
+    properties.put("proxyUser", "user");
+    properties.put("proxyPassword", "secret");
+    properties.put("nonProxyHosts", "localhost");
+
+    // Built-in properties must not be sent to the server as gRPC headers, least of all the proxy
+    // credentials.
+    assertTrue(arrowFlightConnectionConfig.getHeaderAttributes().isEmpty());
   }
 
   public static Stream<Arguments> provideParameters() {
