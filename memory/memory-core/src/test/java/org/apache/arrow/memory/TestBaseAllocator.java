@@ -274,6 +274,52 @@ public class TestBaseAllocator {
   }
 
   @Test
+  public void testRetainOnReleasedBufferIsRejectedRepeatedly() throws Exception {
+    try (final RootAllocator rootAllocator = new RootAllocator(MAX_ALLOCATION)) {
+      final ArrowBuf arrowBuf = rootAllocator.buffer(512);
+      final ReferenceManager referenceManager = arrowBuf.getReferenceManager();
+      referenceManager.release();
+      assertEquals(0, arrowBuf.refCnt());
+
+      // Each retain on the released ledger has to be rejected, and has to leave the
+      // reference count at 0 so that ArrowBuf keeps refusing access to the freed memory.
+      assertThrows(IllegalArgumentException.class, referenceManager::retain);
+      assertEquals(0, arrowBuf.refCnt());
+      assertThrows(IllegalArgumentException.class, referenceManager::retain);
+      assertEquals(0, arrowBuf.refCnt());
+      assertThrows(IllegalArgumentException.class, () -> referenceManager.retain(2));
+      assertEquals(0, arrowBuf.refCnt());
+      // ArrowBuf only checks the reference count on access when bounds checking is enabled.
+      // Without it, setInt would write into the freed memory instead of throwing.
+      if (BoundsChecking.BOUNDS_CHECKING_ENABLED) {
+        assertThrows(IllegalStateException.class, () -> arrowBuf.setInt(0, 1));
+      }
+    }
+  }
+
+  @Test
+  public void testRetainRejectsReferenceCountOverflow() throws Exception {
+    try (final RootAllocator rootAllocator = new RootAllocator(MAX_ALLOCATION)) {
+      final ArrowBuf arrowBuf = rootAllocator.buffer(512);
+      final ReferenceManager referenceManager = arrowBuf.getReferenceManager();
+
+      // A retain that would wrap the count negative has to be rejected without changing it.
+      assertThrows(
+          IllegalArgumentException.class, () -> referenceManager.retain(Integer.MAX_VALUE));
+      assertEquals(1, arrowBuf.refCnt());
+
+      referenceManager.retain(Integer.MAX_VALUE - 1);
+      assertEquals(Integer.MAX_VALUE, arrowBuf.refCnt());
+      assertThrows(IllegalArgumentException.class, referenceManager::retain);
+      assertEquals(Integer.MAX_VALUE, arrowBuf.refCnt());
+
+      // The count is still intact, so releasing every reference frees the buffer.
+      assertTrue(referenceManager.release(Integer.MAX_VALUE));
+      assertEquals(0, arrowBuf.refCnt());
+    }
+  }
+
+  @Test
   public void testRootAllocator_createChildAndUse() throws Exception {
     try (final RootAllocator rootAllocator = new RootAllocator(MAX_ALLOCATION)) {
       try (final BufferAllocator childAllocator =

@@ -19,6 +19,7 @@ package org.apache.arrow.driver.jdbc.utils;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 
+import java.sql.SQLDataException;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,6 +77,18 @@ public class AccessorTestUtils {
       this.accessorSupplier = accessorSupplier;
     }
 
+    /**
+     * Whether the accessor's current value is null. A value {@code getObject()} rejects as out of
+     * range, such as a UInt64 above {@link Long#MAX_VALUE}, is not null.
+     */
+    private static boolean isNullObject(ArrowFlightJdbcAccessor accessor) throws SQLException {
+      try {
+        return accessor.getObject() == null;
+      } catch (SQLDataException e) {
+        return false;
+      }
+    }
+
     public void iterate(ValueVector vector, AccessorConsumer<T> accessorConsumer) throws Exception {
       int valueCount = vector.getValueCount();
       if (valueCount == 0) {
@@ -112,7 +125,7 @@ public class AccessorTestUtils {
             boolean wasNull = accessor.wasNull();
 
             assertThat(object, matcherGetter.get(accessor, currentRow));
-            assertThat(wasNull, is(accessor.getObject() == null));
+            assertThat(wasNull, is(isNullObject(accessor)));
           });
     }
 

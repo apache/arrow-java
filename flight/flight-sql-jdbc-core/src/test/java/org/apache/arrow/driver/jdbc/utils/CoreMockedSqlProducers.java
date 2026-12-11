@@ -44,7 +44,10 @@ import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
 import org.apache.arrow.vector.TimeStampMilliVector;
+import org.apache.arrow.vector.UInt1Vector;
+import org.apache.arrow.vector.UInt2Vector;
 import org.apache.arrow.vector.UInt4Vector;
+import org.apache.arrow.vector.UInt8Vector;
 import org.apache.arrow.vector.UuidVector;
 import org.apache.arrow.vector.VarCharVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
@@ -76,6 +79,25 @@ public final class CoreMockedSqlProducers {
   public static final String UUID_PREPARED_UPDATE_SQL_CMD =
       "UPDATE UUID_TABLE SET uuid_col = ? WHERE id = ?";
 
+  public static final String UNSIGNED_SQL_CMD = "SELECT * FROM UNSIGNED_TABLE";
+
+  /**
+   * The values {@link #UNSIGNED_SQL_CMD} returns, one row per array, in the column order {@code u8,
+   * u16, u32, u64}: each type's maximum, then each type's sign bit alone.
+   */
+  public static final String[][] UNSIGNED_VALUES = {
+    {"255", "65535", "4294967295", "18446744073709551615"},
+    {"128", "32768", "2147483648", "9223372036854775808"},
+  };
+
+  public static final Schema UNSIGNED_SCHEMA =
+      new Schema(
+          ImmutableList.of(
+              Field.nullable("u8", new ArrowType.Int(8, false)),
+              Field.nullable("u16", new ArrowType.Int(16, false)),
+              Field.nullable("u32", new ArrowType.Int(32, false)),
+              Field.nullable("u64", new ArrowType.Int(64, false))));
+
   public static final UUID UUID_1 = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
   public static final UUID UUID_2 = UUID.fromString("6ba7b810-9dad-11d1-80b4-00c04fd430c8");
   public static final UUID UUID_3 = UUID.fromString("f47ac10b-58cc-4372-a567-0e02b2c3d479");
@@ -106,6 +128,7 @@ public final class CoreMockedSqlProducers {
     addUuidSqlCmdSupport(producer);
     addUuidPreparedSelectSqlCmdSupport(producer);
     addUuidPreparedUpdateSqlCmdSupport(producer);
+    addUnsignedSqlCmdSupport(producer);
     return producer;
   }
 
@@ -175,6 +198,37 @@ public final class CoreMockedSqlProducers {
         UUID_PREPARED_SELECT_SQL_CMD,
         parameterSchema,
         Collections.singletonList(Collections.singletonList(CoreMockedSqlProducers.UUID_1)));
+  }
+
+  private static void addUnsignedSqlCmdSupport(final MockFlightSqlProducer producer) {
+    final Consumer<ServerStreamListener> unsignedResultProvider =
+        listener -> {
+          try (final BufferAllocator allocator = new RootAllocator(Long.MAX_VALUE);
+              final VectorSchemaRoot root = VectorSchemaRoot.create(UNSIGNED_SCHEMA, allocator)) {
+            root.allocateNew();
+            final UInt1Vector u8 = (UInt1Vector) root.getVector("u8");
+            final UInt2Vector u16 = (UInt2Vector) root.getVector("u16");
+            final UInt4Vector u32 = (UInt4Vector) root.getVector("u32");
+            final UInt8Vector u64 = (UInt8Vector) root.getVector("u64");
+            for (int row = 0; row < UNSIGNED_VALUES.length; row++) {
+              final String[] values = UNSIGNED_VALUES[row];
+              u8.setSafe(row, Integer.parseInt(values[0]));
+              u16.setSafe(row, Integer.parseInt(values[1]));
+              u32.setSafe(row, Integer.parseUnsignedInt(values[2]));
+              u64.setSafe(row, Long.parseUnsignedLong(values[3]));
+            }
+            root.setRowCount(UNSIGNED_VALUES.length);
+            listener.start(root);
+            listener.putNext();
+          } catch (final Throwable throwable) {
+            listener.error(throwable);
+          } finally {
+            listener.completed();
+          }
+        };
+
+    producer.addSelectQuery(
+        UNSIGNED_SQL_CMD, UNSIGNED_SCHEMA, Collections.singletonList(unsignedResultProvider));
   }
 
   private static void addUuidSqlCmdSupport(final MockFlightSqlProducer producer) {
@@ -429,14 +483,14 @@ public final class CoreMockedSqlProducers {
 
     final long[] expectedIds = new long[expectedRowCount];
     final List<String> expectedNames = new ArrayList<>(expectedRowCount);
-    final int[] expectedAges = new int[expectedRowCount];
+    final long[] expectedAges = new long[expectedRowCount];
     final double[] expectedSalaries = new double[expectedRowCount];
     final List<Date> expectedHireDates = new ArrayList<>(expectedRowCount);
     final List<Timestamp> expectedLastSales = new ArrayList<>(expectedRowCount);
 
     final long[] actualIds = new long[expectedRowCount];
     final List<String> actualNames = new ArrayList<>(expectedRowCount);
-    final int[] actualAges = new int[expectedRowCount];
+    final long[] actualAges = new long[expectedRowCount];
     final double[] actualSalaries = new double[expectedRowCount];
     final List<Date> actualHireDates = new ArrayList<>(expectedRowCount);
     final List<Timestamp> actualLastSales = new ArrayList<>(expectedRowCount);
@@ -446,14 +500,15 @@ public final class CoreMockedSqlProducers {
     for (; resultSet.next(); actualRowCount++) {
       expectedIds[actualRowCount] = (long) Integer.MAX_VALUE + 1 + actualRowCount;
       expectedNames.add(format("Test Name #%d", actualRowCount));
-      expectedAges[actualRowCount] = (int) Short.MAX_VALUE + 1 + actualRowCount;
+      expectedAges[actualRowCount] = (long) Short.MAX_VALUE + 1 + actualRowCount;
       expectedSalaries[actualRowCount] = Math.scalb((double) actualRowCount / 2, actualRowCount);
       expectedHireDates.add(new Date(86_400_000L * actualRowCount));
       expectedLastSales.add(new Timestamp(Long.MAX_VALUE - actualRowCount));
 
       actualIds[actualRowCount] = (long) resultSet.getObject(1);
       actualNames.add((String) resultSet.getObject(2));
-      actualAges[actualRowCount] = (int) resultSet.getObject(3);
+      // Age is UInt32, read as Long.
+      actualAges[actualRowCount] = (long) resultSet.getObject(3);
       actualSalaries[actualRowCount] = (double) resultSet.getObject(4);
       actualHireDates.add((Date) resultSet.getObject(5));
       actualLastSales.add((Timestamp) resultSet.getObject(6));

@@ -21,7 +21,12 @@ import static org.hamcrest.MatcherAssert.assertThat;
 
 import com.google.common.collect.ImmutableList;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.apache.arrow.flight.sql.FlightSqlColumnMetadata;
+import org.apache.arrow.vector.types.DateUnit;
+import org.apache.arrow.vector.types.FloatingPointPrecision;
+import org.apache.arrow.vector.types.IntervalUnit;
+import org.apache.arrow.vector.types.TimeUnit;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.FieldType;
@@ -115,6 +120,55 @@ public class ConvertUtilsTest {
     final List<ColumnMetaData> actualColumnMetaData =
         ConvertUtils.convertArrowFieldsToColumnMetaDataList(listField);
     assertColumnMetaData(expectedColumnMetaData, actualColumnMetaData);
+  }
+
+  /**
+   * A column and a parameter of the same Arrow type must agree on {@code signed}, so that {@link
+   * java.sql.ResultSetMetaData#isSigned} and {@link java.sql.ParameterMetaData#isSigned} match.
+   */
+  @Test
+  public void testShouldSetSignedLikeParameterMetaData() {
+    final List<Field> fields =
+        ImmutableList.of(
+            Field.nullable("int8", new ArrowType.Int(8, true)),
+            Field.nullable("int16", new ArrowType.Int(16, true)),
+            Field.nullable("int32", new ArrowType.Int(32, true)),
+            Field.nullable("int64", new ArrowType.Int(64, true)),
+            Field.nullable("uint8", new ArrowType.Int(8, false)),
+            Field.nullable("uint16", new ArrowType.Int(16, false)),
+            Field.nullable("uint32", new ArrowType.Int(32, false)),
+            Field.nullable("uint64", new ArrowType.Int(64, false)),
+            Field.nullable("float", new ArrowType.FloatingPoint(FloatingPointPrecision.SINGLE)),
+            Field.nullable("double", new ArrowType.FloatingPoint(FloatingPointPrecision.DOUBLE)),
+            Field.nullable("decimal128", new ArrowType.Decimal(38, 2, 128)),
+            Field.nullable("decimal256", new ArrowType.Decimal(76, 2, 256)),
+            Field.nullable("bool", ArrowType.Bool.INSTANCE),
+            Field.nullable("utf8", ArrowType.Utf8.INSTANCE),
+            Field.nullable("largeUtf8", ArrowType.LargeUtf8.INSTANCE),
+            Field.nullable("binary", ArrowType.Binary.INSTANCE),
+            Field.nullable("fixedSizeBinary", new ArrowType.FixedSizeBinary(16)),
+            Field.nullable("date", new ArrowType.Date(DateUnit.DAY)),
+            Field.nullable("time", new ArrowType.Time(TimeUnit.MILLISECOND, 32)),
+            Field.nullable("timestamp", new ArrowType.Timestamp(TimeUnit.MICROSECOND, "UTC")),
+            Field.nullable("interval", new ArrowType.Interval(IntervalUnit.DAY_TIME)),
+            Field.nullable("duration", new ArrowType.Duration(TimeUnit.SECOND)));
+
+    final List<Boolean> columnSigned =
+        ConvertUtils.convertArrowFieldsToColumnMetaDataList(fields).stream()
+            .map(column -> column.signed)
+            .collect(Collectors.toList());
+    final List<Boolean> parameterSigned =
+        ConvertUtils.convertArrowFieldsToAvaticaParameters(fields).stream()
+            .map(parameter -> parameter.signed)
+            .collect(Collectors.toList());
+
+    assertThat(columnSigned, equalTo(parameterSigned));
+    assertThat(
+        columnSigned,
+        equalTo(
+            ImmutableList.of(
+                true, true, true, true, false, false, false, false, true, true, true, true, false,
+                false, false, false, false, false, false, false, false, false)));
   }
 
   private void assertColumnMetaData(

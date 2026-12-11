@@ -30,12 +30,15 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.common.collect.ImmutableSet;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
+import java.sql.SQLDataException;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.sql.Statement;
@@ -48,9 +51,11 @@ import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.arrow.driver.jdbc.utils.CoreMockedSqlProducers;
 import org.apache.arrow.driver.jdbc.utils.FallbackFlightSqlProducer;
+import org.apache.arrow.driver.jdbc.utils.MockFlightSqlProducer;
 import org.apache.arrow.driver.jdbc.utils.PartitionedFlightSqlProducer;
 import org.apache.arrow.flight.Action;
 import org.apache.arrow.flight.FlightConstants;
@@ -62,6 +67,7 @@ import org.apache.arrow.flight.FlightStatusCode;
 import org.apache.arrow.flight.Location;
 import org.apache.arrow.flight.Result;
 import org.apache.arrow.flight.Ticket;
+import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.IntVector;
@@ -75,14 +81,18 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class ResultSetTest {
   private static final Random RANDOM = new Random(10);
 
+  private static final MockFlightSqlProducer PRODUCER = CoreMockedSqlProducers.getLegacyProducer();
+
   @RegisterExtension
   public static final FlightServerTestExtension FLIGHT_SERVER_TEST_EXTENSION =
-      FlightServerTestExtension.createStandardTestExtension(
-          CoreMockedSqlProducers.getLegacyProducer());
+      FlightServerTestExtension.createStandardTestExtension(PRODUCER);
 
   private static Connection connection;
 
@@ -888,6 +898,159 @@ public class ResultSetTest {
     }
   }
 
+  private static ArrowBuf metadata(BufferAllocator allocator, int value) {
+    ArrowBuf buffer = allocator.buffer(1);
+    buffer.writeByte(value);
+    return buffer;
+  }
+
+  @Test
+  public void testQueryTimeoutAfterProgressMetadata() throws Exception {
+    final Schema schema =
+        new Schema(Collections.singletonList(Field.nullable("id", Types.MinorType.INT.getType())));
+    final String query = "select delayed first batch";
+    CountDownLatch release = new CountDownLatch(1);
+    PRODUCER.addSelectQuery(
+        query,
+        schema,
+        List.of(
+            listener -> {
+              try (BufferAllocator allocator = new RootAllocator();
+                  VectorSchemaRoot data = VectorSchemaRoot.create(schema, allocator)) {
+                listener.start(data);
+                listener.putMetadata(metadata(allocator, 1));
+                release.await(30, TimeUnit.SECONDS);
+                if (!listener.isCancelled()) {
+                  ((IntVector) data.getVector(0)).setSafe(0, 10);
+                  data.setRowCount(1);
+                  listener.putNext();
+                }
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              } finally {
+                listener.completed();
+              }
+            }));
+    try (Statement statement = connection.createStatement()) {
+      statement.setQueryTimeout(1);
+      try {
+        SQLException error = assertThrows(SQLException.class, () -> statement.executeQuery(query));
+        assertThat(error.getCause().getCause(), is(instanceOf(SQLTimeoutException.class)));
+      } finally {
+        release.countDown();
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  public void testBatchMetadata(boolean withRows) throws Exception {
+    final Schema schema =
+        new Schema(Collections.singletonList(Field.nullable("id", Types.MinorType.INT.getType())));
+    final String query = withRows ? "select batch metadata" : "select empty batch metadata";
+    PRODUCER.addSelectQuery(
+        query,
+        schema,
+        List.of(
+            listener -> {
+              try (BufferAllocator allocator = new RootAllocator();
+                  VectorSchemaRoot data = VectorSchemaRoot.create(schema, allocator)) {
+                listener.start(data);
+                if (withRows) {
+                  IntVector ids = (IntVector) data.getVector(0);
+                  ids.setSafe(0, 10);
+                  ids.setSafe(1, 20);
+                  data.setRowCount(2);
+                  listener.putNext(metadata(allocator, 42));
+                  listener.putMetadata(metadata(allocator, 43));
+                  listener.putMetadata(metadata(allocator, 44));
+                  data.setRowCount(1);
+                  listener.putNext();
+                }
+                listener.putMetadata(metadata(allocator, 99));
+              } finally {
+                listener.completed();
+              }
+            },
+            listener -> {
+              try (BufferAllocator allocator = new RootAllocator()) {
+                listener.putMetadata(metadata(allocator, 98));
+              } finally {
+                listener.completed();
+              }
+            },
+            FlightProducer.ServerStreamListener::completed));
+    try (Statement statement = connection.createStatement();
+        ResultSet result = statement.executeQuery(query)) {
+      ArrowFlightJdbcFlightStreamResultSet flight =
+          result.unwrap(ArrowFlightJdbcFlightStreamResultSet.class);
+      if (withRows) {
+        assertTrue(result.next());
+        assertEquals(10, result.getInt(1));
+        byte[] first = flight.getCurrentBatchMetadata();
+        assertArrayEquals(new byte[] {42}, first);
+        first[0] = 0;
+        assertTrue(result.next());
+        assertEquals(20, result.getInt(1));
+        assertArrayEquals(new byte[] {42}, flight.getCurrentBatchMetadata());
+        List<byte[]> snapshot = flight.getLatestMetadataByEndpoint();
+        assertTrue(result.next());
+        assertNull(flight.getCurrentBatchMetadata());
+        assertArrayEquals(new byte[] {42}, snapshot.get(0));
+        assertArrayEquals(new byte[] {44}, flight.getLatestMetadataByEndpoint().get(0));
+      }
+      assertFalse(result.next());
+      assertNull(flight.getCurrentBatchMetadata());
+      List<byte[]> trailers = flight.getLatestMetadataByEndpoint();
+      assertEquals(3, trailers.size());
+      assertArrayEquals(new byte[] {99}, trailers.get(0));
+      assertArrayEquals(new byte[] {98}, trailers.get(1));
+      assertNull(trailers.get(2));
+      trailers.get(1)[0] = 0;
+      assertFalse(result.next());
+      assertArrayEquals(new byte[] {98}, flight.getLatestMetadataByEndpoint().get(1));
+    }
+  }
+
+  @Test
+  public void testBatchMetadataAfterCloseOnCompletion() throws Exception {
+    final Schema schema =
+        new Schema(Collections.singletonList(Field.nullable("id", Types.MinorType.INT.getType())));
+    final String query = "select trailer with close on completion";
+    PRODUCER.addSelectQuery(
+        query,
+        schema,
+        List.of(
+            listener -> {
+              try (BufferAllocator allocator = new RootAllocator();
+                  VectorSchemaRoot data = VectorSchemaRoot.create(schema, allocator)) {
+                listener.start(data);
+                ((IntVector) data.getVector(0)).setSafe(0, 10);
+                data.setRowCount(1);
+                listener.putNext();
+                listener.putMetadata(metadata(allocator, 99));
+              } finally {
+                listener.completed();
+              }
+            }));
+    try (Statement statement = connection.createStatement()) {
+      statement.closeOnCompletion();
+      try (ResultSet result = statement.executeQuery(query)) {
+        ArrowFlightJdbcFlightStreamResultSet flight =
+            result.unwrap(ArrowFlightJdbcFlightStreamResultSet.class);
+        assertTrue(result.next());
+        assertFalse(result.next());
+        assertTrue(statement.isClosed());
+        assertTrue(result.isClosed());
+        List<byte[]> trailers = flight.getLatestMetadataByEndpoint();
+        assertEquals(1, trailers.size());
+        assertArrayEquals(new byte[] {99}, trailers.get(0));
+        trailers.get(0)[0] = 0;
+        assertArrayEquals(new byte[] {99}, flight.getLatestMetadataByEndpoint().get(0));
+      }
+    }
+  }
+
   @Test
   public void testResultSetAppMetadata() throws Exception {
     try (Statement statement = connection.createStatement();
@@ -1066,6 +1229,59 @@ public class ResultSetTest {
       pstmt.setInt(2, 1);
       int updated = pstmt.executeUpdate();
       assertThat(updated, is(1));
+    }
+  }
+
+  private static void assertOutOfRange(final Executable getter, final String label) {
+    final SQLDataException exception = assertThrows(SQLDataException.class, getter, label);
+    assertEquals("22003", exception.getSQLState(), label);
+  }
+
+  /**
+   * Unsigned values read through the driver must match the value the server sent, including those
+   * with the type's sign bit set and UInt64 values above {@link Long#MAX_VALUE}.
+   */
+  @Test
+  public void testShouldGetExactUnsignedValues() throws SQLException {
+    try (Statement statement = connection.createStatement();
+        ResultSet resultSet = statement.executeQuery(CoreMockedSqlProducers.UNSIGNED_SQL_CMD)) {
+      for (final String[] row : CoreMockedSqlProducers.UNSIGNED_VALUES) {
+        assertTrue(resultSet.next());
+        for (int column = 1; column <= row.length; column++) {
+          final String expected = row[column - 1];
+          final String label = "column " + column + " = " + expected;
+          assertEquals(expected, resultSet.getString(column), label);
+          assertEquals(new BigDecimal(expected), resultSet.getBigDecimal(column), label);
+          assertEquals(
+              new BigDecimal(expected).setScale(2), resultSet.getBigDecimal(column, 2), label);
+          assertEquals(Double.parseDouble(expected), resultSet.getDouble(column), label);
+          assertEquals(
+              new BigInteger(expected), resultSet.getObject(column, BigInteger.class), label);
+          assertEquals(
+              new BigDecimal(expected), resultSet.getObject(column, BigDecimal.class), label);
+          if (column < row.length) {
+            // UInt64 values above Long.MAX_VALUE don't fit a long.
+            assertEquals(Long.parseLong(expected), resultSet.getLong(column), label);
+          } else {
+            assertOutOfRange(() -> resultSet.getLong(row.length), label);
+          }
+        }
+        // getObject returns a class wide enough for the value; every value here overflows the
+        // getter for the column's own JDBC type (getByte for UInt8, getShort for UInt16, ...).
+        assertEquals(Integer.valueOf(row[0]), resultSet.getObject(1));
+        assertEquals(Integer.valueOf(row[0]), resultSet.getObject("u8"));
+        assertOutOfRange(() -> resultSet.getByte(1), "u8");
+        assertEquals(Integer.valueOf(row[1]), resultSet.getObject(2));
+        assertEquals(Integer.valueOf(row[1]), resultSet.getObject("u16"));
+        assertOutOfRange(() -> resultSet.getShort(2), "u16");
+        assertEquals(Long.valueOf(row[2]), resultSet.getObject(3));
+        assertEquals(Long.valueOf(row[2]), resultSet.getObject("u32"));
+        assertOutOfRange(() -> resultSet.getInt(3), "u32");
+        assertOutOfRange(() -> resultSet.getObject(4), "u64");
+        assertOutOfRange(() -> resultSet.getObject("u64"), "u64");
+        assertOutOfRange(() -> resultSet.getObject(4, Long.class), "u64");
+      }
+      assertFalse(resultSet.next());
     }
   }
 }

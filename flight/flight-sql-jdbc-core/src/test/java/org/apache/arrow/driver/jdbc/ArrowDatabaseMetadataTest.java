@@ -209,8 +209,9 @@ public class ArrowDatabaseMetadataTest {
                     i,
                     format("fk_key_name #%d", i),
                     format("pk_key_name #%d", i),
-                    (byte) i,
-                    (byte) i,
+                    // update_rule and delete_rule are UInt8, read as Integer.
+                    i,
+                    i,
                     // TODO Add this field to FlightSQL, as it's currently not possible to fetch it.
                     null
                   })

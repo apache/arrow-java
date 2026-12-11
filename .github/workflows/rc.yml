@@ -334,7 +334,9 @@ jobs:
           base_name="ccache-${version}-windows-x86_64"
           url="https://github.com/ccache/ccache/releases/download/v${version}/${base_name}.zip"
           curl --fail --location --remote-name "${url}"
-          unzip "${base_name}.zip"
+          # Git Bash on recent windows-2022 images no longer ships unzip.
+          powershell -NoProfile -NonInteractive -Command \
+            "Expand-Archive -Path '${base_name}.zip' -DestinationPath ."
           chmod +x "${base_name}/ccache.exe"
           mv "${base_name}/ccache.exe" /usr/bin/
           rm -rf "${base_name}"{,.zip}

@@ -21,8 +21,10 @@ import static org.apache.arrow.driver.jdbc.utils.FlightEndpointDataQueue.createN
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Optional;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
@@ -52,6 +54,8 @@ public final class ArrowFlightJdbcFlightStreamResultSet
 
   private final ArrowFlightConnection connection;
   private final FlightInfo flightInfo;
+  private List<CloseableEndpointStreamPair> endpoints = List.of();
+  private List<byte[]> closedEndpointMetadata;
   private CloseableEndpointStreamPair currentEndpointData;
   private FlightEndpointDataQueue flightEndpointDataQueue;
   private volatile boolean cancelled;
@@ -149,8 +153,8 @@ public final class ArrowFlightJdbcFlightStreamResultSet
 
   private void populateData() throws SQLException {
     loadNewQueue();
-    enqueueEndpointData(
-        flightEndpointDataQueue, connection.getClientHandler().getStreams(flightInfo));
+    endpoints = connection.getClientHandler().getStreams(flightInfo);
+    enqueueEndpointData(flightEndpointDataQueue, endpoints);
     loadNewFlightStream();
 
     // Ownership of the root will be passed onto the cursor.
@@ -180,6 +184,43 @@ public final class ArrowFlightJdbcFlightStreamResultSet
     return flightInfo.getAppMetadata();
   }
 
+  /**
+   * Returns a copy of the application metadata attached to the currently loaded row batch, or null
+   * if there is no such metadata. See {@link #getLatestMetadataByEndpoint()} for trailing metadata.
+   */
+  public byte[] getCurrentBatchMetadata() {
+    if (currentEndpointData == null
+        || currentEndpointData.getStream().getLatestMetadata() == null) {
+      return null;
+    }
+    return currentEndpointData.getLatestMetadata();
+  }
+
+  /**
+   * Returns a copy of the last non-null application metadata read from each endpoint, in {@link
+   * FlightInfo#getEndpoints()} order. An entry is null until the driver reads metadata from that
+   * endpoint. Each data or metadata-only message carrying metadata replaces the previous value.
+   *
+   * <p>The driver may read ahead on other endpoints. After {@link #next()} has reached the end of
+   * all streams, the entries include any trailers, even from endpoints with no rows. The last
+   * values read remain available after the result set closes, including when the statement uses
+   * {@link java.sql.Statement#closeOnCompletion()}.
+   */
+  public synchronized List<byte[]> getLatestMetadataByEndpoint() {
+    if (closedEndpointMetadata != null) {
+      final List<byte[]> metadata = new ArrayList<>(closedEndpointMetadata.size());
+      for (byte[] value : closedEndpointMetadata) {
+        metadata.add(value == null ? null : value.clone());
+      }
+      return metadata;
+    }
+    final List<byte[]> metadata = new ArrayList<>(endpoints.size());
+    for (CloseableEndpointStreamPair endpoint : endpoints) {
+      metadata.add(endpoint.getLatestMetadata());
+    }
+    return metadata;
+  }
+
   @Override
   public boolean next() throws SQLException {
     if (currentVectorSchemaRoot == null) {
@@ -202,7 +243,7 @@ public final class ArrowFlightJdbcFlightStreamResultSet
       try {
         if (currentEndpointData != null) {
           currentEndpointData.getStream().getRoot().clear();
-          if (currentEndpointData.getStream().next()) {
+          if (currentEndpointData.next()) {
             populateDataForCurrentFlightStream();
             continue;
           }
@@ -276,6 +317,10 @@ public final class ArrowFlightJdbcFlightStreamResultSet
     } catch (final Exception e) {
       throw new RuntimeException(e);
     } finally {
+      if (closedEndpointMetadata == null) {
+        closedEndpointMetadata = getLatestMetadataByEndpoint();
+        endpoints = List.of();
+      }
       super.close();
     }
   }

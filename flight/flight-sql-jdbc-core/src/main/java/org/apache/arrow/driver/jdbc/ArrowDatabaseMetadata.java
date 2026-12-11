@@ -796,8 +796,7 @@ public class ArrowDatabaseMetadata extends AvaticaDatabaseMetaData {
               ArrowFlightJdbcFlightStreamResultSet.fromFlightInfo(connection, sqlInfo, null)) {
             while (resultSet.next()) {
               cachedSqlInfo.put(
-                  SqlInfo.forNumber((Integer) resultSet.getObject("info_name")),
-                  resultSet.getObject("value"));
+                  SqlInfo.forNumber(resultSet.getInt("info_name")), resultSet.getObject("value"));
             }
           }
           isCachePopulated.set(true);

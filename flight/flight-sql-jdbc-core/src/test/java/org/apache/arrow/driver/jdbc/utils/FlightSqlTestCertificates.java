@@ -17,8 +17,15 @@
 package org.apache.arrow.driver.jdbc.utils;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -71,6 +78,29 @@ public class FlightSqlTestCertificates {
     return Arrays.asList(
         new CertKeyPair(root.resolve("cert0.pem").toFile(), root.resolve("cert0.pkcs1").toFile()),
         new CertKeyPair(root.resolve("cert1.pem").toFile(), root.resolve("cert1.pkcs1").toFile()));
+  }
+
+  /**
+   * Write a PKCS12 trust store with a certificate entry for each certificate, in order. PKCS12
+   * keeps insertion order, so the first certificate is the store's first entry.
+   *
+   * @param path The path to write the trust store to.
+   * @param password The password of the trust store.
+   * @param certificates The PEM files of the certificates.
+   */
+  public static void writeTrustStore(Path path, String password, File... certificates)
+      throws IOException, GeneralSecurityException {
+    final CertificateFactory factory = CertificateFactory.getInstance("X.509");
+    final KeyStore trustStore = KeyStore.getInstance("PKCS12");
+    trustStore.load(null, null);
+    for (int i = 0; i < certificates.length; i++) {
+      try (InputStream in = Files.newInputStream(certificates[i].toPath())) {
+        trustStore.setCertificateEntry("cert" + i, factory.generateCertificate(in));
+      }
+    }
+    try (OutputStream out = Files.newOutputStream(path)) {
+      trustStore.store(out, password.toCharArray());
+    }
   }
 
   public static class CertKeyPair {

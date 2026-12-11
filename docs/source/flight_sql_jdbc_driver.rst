@@ -67,7 +67,7 @@ The URI format is as follows::
 
 For example, take this URI::
 
-  jdbc:arrow-flight-sql://localhost:12345/?username=admin&password=pass&useEncryption=1
+  jdbc:arrow-flight-sql://localhost:12345/?user=admin&password=pass&useEncryption=1
 
 This will connect to a Flight SQL service running on ``localhost`` on
 port 12345.  It will create a secure, encrypted connection, and
@@ -80,7 +80,8 @@ The components of the URI are as follows.
 * **PORT** is the port of the Flight SQL service.
 
 Additional options can be passed as query parameters. Parameter names are
-case-sensitive. The supported parameters are:
+case-insensitive: for example, ``useEncryption`` and ``useencryption`` are
+the same parameter. The supported parameters are:
 
 .. list-table::
    :header-rows: 1
@@ -107,9 +108,11 @@ case-sensitive. The supported parameters are:
 
    * - trustStore
      - null
-     - When TLS is enabled, the path to the certificate store. Blank values
-       are treated as unset. Takes precedence over ``useSystemTrustStore``,
-       and is ignored when ``tlsRootCerts`` is set.
+     - When TLS is enabled, the path to the certificate store. Every
+       certificate entry in the store is trusted and private key entries are
+       ignored, so the store must contain at least one certificate entry.
+       Blank values are treated as unset. Takes precedence over
+       ``useSystemTrustStore``, and is ignored when ``tlsRootCerts`` is set.
 
    * - trustStorePassword
      - null
@@ -190,6 +193,23 @@ case-sensitive. The supported parameters are:
        false. Set this to false when the server is not trusted to choose
        which hosts the driver connects to and sends credentials to.
 
+   * - catalog
+     - null
+     - The catalog to use for the session. When set, the driver sets the
+       ``catalog`` session option on the server when connecting, and the
+       connection fails if the server does not accept it.
+
+   * - connectTimeoutMs
+     - 10000
+     - The timeout, in milliseconds, for opening the network connection to
+       the server and to the endpoint locations it returns.
+
+   * - useClientCache
+     - true
+     - Whether to remember, for 10 minutes, the endpoint locations that
+       could not be reached because of a network error, and try them after
+       the endpoint's other locations. The cache is kept per connection.
+
 Note that URI values must be URI-encoded if they contain characters such
 as !, @, $, etc.
 
@@ -213,12 +233,14 @@ DriverManager#getConnection()
 the username and password supplied on the URI supercede the username and
 password arguments to the function call.
 
-Use ``DriverManager.setLoginTimeout(seconds)`` to limit the time the driver
-waits for a connection, including the authentication handshake and initial
-session setup. On expiration, the driver cancels pending login RPCs and throws
-``SQLTimeoutException``. A value of zero disables the login timeout. The
-``connectTimeoutMs`` property separately controls the Netty socket connection
-timeout.
+Use ``DriverManager.setLoginTimeout(seconds)`` or
+``ArrowFlightJdbcDataSource.setLoginTimeout(seconds)`` to limit the time the
+driver waits for a connection, including the authentication handshake and
+initial session setup. On expiration, the driver cancels pending login RPCs
+and throws ``SQLTimeoutException``. A value of zero disables the login
+timeout; each ``ArrowFlightJdbcDataSource`` instance tracks its login timeout
+independently of ``DriverManager``. The ``connectTimeoutMs`` property
+separately controls the Netty socket connection timeout.
 
 OAuth 2.0 Authentication
 ========================
