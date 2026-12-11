@@ -33,6 +33,7 @@ import com.google.common.collect.ImmutableSet;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -74,7 +75,10 @@ import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.IntVector;
+import org.apache.arrow.vector.TimeStampMilliVector;
+import org.apache.arrow.vector.VarCharVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
+import org.apache.arrow.vector.complex.ListVector;
 import org.apache.arrow.vector.complex.StructVector;
 import org.apache.arrow.vector.types.Types;
 import org.apache.arrow.vector.types.pojo.ArrowType;
@@ -149,6 +153,106 @@ public class ResultSetTest {
         assertTrue(result.next());
         assertNull(result.getObject(1, Struct.class));
         assertTrue(result.wasNull());
+      }
+    }
+  }
+
+  @Test
+  public void testStructAttributesUseJdbcMapping() throws SQLException {
+    ArrowType timestamp =
+        new ArrowType.Timestamp(org.apache.arrow.vector.types.TimeUnit.MILLISECOND, null);
+    ArrowType integer = new ArrowType.Int(32, true);
+    Field point =
+        new Field(
+            "point",
+            FieldType.nullable(ArrowType.Struct.INSTANCE),
+            List.of(Field.nullable("x", integer)));
+    Field tags =
+        new Field(
+            "tags",
+            FieldType.nullable(new ArrowType.List()),
+            List.of(Field.nullable("$data$", integer)));
+    Field value =
+        new Field(
+            "value",
+            FieldType.nullable(ArrowType.Struct.INSTANCE),
+            List.of(
+                Field.nullable("name", ArrowType.Utf8.INSTANCE),
+                Field.nullable("ts", timestamp),
+                point,
+                tags,
+                Field.nullable("missing", integer)));
+    Schema schema = new Schema(List.of(Field.nullable("ts", timestamp), value));
+    try (BufferAllocator allocator = new RootAllocator();
+        VectorSchemaRoot root = VectorSchemaRoot.create(schema, allocator)) {
+      root.allocateNew();
+      long millis = 1_700_000_000_000L;
+      ((TimeStampMilliVector) root.getVector("ts")).setSafe(0, millis);
+      StructVector values = (StructVector) root.getVector("value");
+      values
+          .getChild("name", VarCharVector.class)
+          .setSafe(0, "abc".getBytes(StandardCharsets.UTF_8));
+      values.getChild("ts", TimeStampMilliVector.class).setSafe(0, millis);
+      StructVector points = values.getChild("point", StructVector.class);
+      points.getChild("x", IntVector.class).setSafe(0, 7);
+      points.setIndexDefined(0);
+      ListVector tagLists = values.getChild("tags", ListVector.class);
+      tagLists.startNewValue(0);
+      ((IntVector) tagLists.getDataVector()).setSafe(0, 1);
+      ((IntVector) tagLists.getDataVector()).setSafe(1, 2);
+      tagLists.endValue(0, 2);
+      values.setIndexDefined(0);
+      root.setRowCount(1);
+
+      try (ResultSet result = ArrowFlightJdbcVectorSchemaRootResultSet.fromVectorSchemaRoot(root)) {
+        assertTrue(result.next());
+        Object[] attributes = result.getObject("value", Struct.class).getAttributes();
+        assertFalse(result.wasNull());
+        assertEquals(5, attributes.length);
+        assertEquals("abc", attributes[0]);
+        assertInstanceOf(java.sql.Timestamp.class, attributes[1]);
+        assertEquals(result.getObject("ts"), attributes[1]);
+        assertArrayEquals(
+            new Object[] {7}, assertInstanceOf(Struct.class, attributes[2]).getAttributes());
+        assertArrayEquals(
+            new Object[] {1, 2},
+            (Object[]) assertInstanceOf(Array.class, attributes[3]).getArray());
+        assertNull(attributes[4]);
+        assertFalse(result.wasNull());
+      }
+    }
+  }
+
+  @Test
+  public void testArrayOfStructsReturnsStructElements() throws SQLException {
+    Field element =
+        new Field(
+            "$data$",
+            FieldType.nullable(ArrowType.Struct.INSTANCE),
+            List.of(Field.nullable("count", new ArrowType.Int(32, true))));
+    Field field = new Field("values", FieldType.nullable(new ArrowType.List()), List.of(element));
+    try (BufferAllocator allocator = new RootAllocator();
+        VectorSchemaRoot root = VectorSchemaRoot.create(new Schema(List.of(field)), allocator)) {
+      root.allocateNew();
+      ListVector lists = (ListVector) root.getVector("values");
+      StructVector elements = (StructVector) lists.getDataVector();
+      lists.startNewValue(0);
+      elements.getChild("count", IntVector.class).setSafe(0, 1);
+      elements.setIndexDefined(0);
+      elements.setNull(1);
+      lists.endValue(0, 2);
+      root.setRowCount(1);
+
+      try (ResultSet result = ArrowFlightJdbcVectorSchemaRootResultSet.fromVectorSchemaRoot(root)) {
+        assertTrue(result.next());
+        Array array = result.getArray(1);
+        assertEquals(java.sql.Types.STRUCT, array.getBaseType());
+        Object[] values = (Object[]) array.getArray();
+        assertEquals(2, values.length);
+        assertArrayEquals(
+            new Object[] {1}, assertInstanceOf(Struct.class, values[0]).getAttributes());
+        assertNull(values[1]);
+        assertEquals("[{\"count\":1},null]", array.toString());
       }
     }
   }

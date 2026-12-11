@@ -33,9 +33,11 @@ import java.sql.SQLXML;
 import java.sql.Struct;
 import java.sql.Time;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.util.Calendar;
 import java.util.Map;
 import java.util.function.IntSupplier;
+import org.apache.calcite.avatica.AvaticaSite;
 import org.joou.UByte;
 import org.joou.UInteger;
 import org.joou.ULong;
@@ -62,6 +64,21 @@ public abstract class ArrowFlightJdbcAccessor implements Accessor {
 
   // It needs to be public so this method can be accessed when creating the complex types.
   public abstract Class<?> getObjectClass();
+
+  /**
+   * Reads the current value with the standard JDBC mapping for {@code sqlType}, the one {@link
+   * java.sql.ResultSet#getObject(int)} uses for a top-level column.
+   *
+   * @param sqlType the {@link Types} id of the value.
+   * @param calendar the calendar for date and time values.
+   * @return the value, or null if it is null.
+   */
+  public Object getJdbcObject(int sqlType, Calendar calendar) throws SQLException {
+    if (sqlType == Types.TIMESTAMP_WITH_TIMEZONE) {
+      return getTimestamp(calendar);
+    }
+    return AvaticaSite.get(this, sqlType, true, calendar);
+  }
 
   @Override
   public boolean wasNull() {

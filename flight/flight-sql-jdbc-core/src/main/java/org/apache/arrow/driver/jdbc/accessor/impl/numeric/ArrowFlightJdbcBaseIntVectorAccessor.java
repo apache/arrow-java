@@ -24,6 +24,7 @@ import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.sql.SQLDataException;
 import java.sql.SQLException;
+import java.util.Calendar;
 import java.util.function.IntSupplier;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessor;
 import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessorFactory;
@@ -162,6 +163,12 @@ public class ArrowFlightJdbcBaseIntVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public Class<?> getObjectClass() {
     return Long.class;
+  }
+
+  /** Returns a class wide enough for unsigned values instead of the same-width signed one. */
+  @Override
+  public Object getJdbcObject(int sqlType, Calendar calendar) throws SQLException {
+    return getObject();
   }
 
   @Override

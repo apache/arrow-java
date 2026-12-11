@@ -16,6 +16,7 @@
  */
 package org.apache.arrow.driver.jdbc.accessor;
 
+import java.util.Calendar;
 import java.util.function.IntSupplier;
 import org.apache.arrow.driver.jdbc.accessor.impl.ArrowFlightJdbcNullVectorAccessor;
 import org.apache.arrow.driver.jdbc.accessor.impl.binary.ArrowFlightJdbcBinaryVectorAccessor;
@@ -92,6 +93,24 @@ public class ArrowFlightJdbcAccessorFactory {
    */
   public static ArrowFlightJdbcAccessor createAccessor(
       ValueVector vector, IntSupplier getCurrentRow, WasNullConsumer setCursorWasNull) {
+    return createAccessor(vector, getCurrentRow, setCursorWasNull, null);
+  }
+
+  /**
+   * Create an accessor according to its type.
+   *
+   * @param vector an instance of an arrow vector.
+   * @param getCurrentRow a supplier to check which row is being accessed.
+   * @param setCursorWasNull a consumer notified whether the value read was null.
+   * @param calendar the calendar for date and time attributes of structs, or null to use the
+   *     default time zone.
+   * @return an instance of one of the accessors.
+   */
+  public static ArrowFlightJdbcAccessor createAccessor(
+      ValueVector vector,
+      IntSupplier getCurrentRow,
+      WasNullConsumer setCursorWasNull,
+      Calendar calendar) {
     if (vector instanceof UInt1Vector) {
       return new ArrowFlightJdbcBaseIntVectorAccessor(
           (UInt1Vector) vector, getCurrentRow, setCursorWasNull);
@@ -190,7 +209,7 @@ public class ArrowFlightJdbcAccessorFactory {
           ((IntervalMonthDayNanoVector) vector), getCurrentRow, setCursorWasNull);
     } else if (vector instanceof StructVector) {
       return new ArrowFlightJdbcStructVectorAccessor(
-          (StructVector) vector, getCurrentRow, setCursorWasNull);
+          (StructVector) vector, getCurrentRow, setCursorWasNull, calendar);
     } else if (vector instanceof MapVector) {
       return new ArrowFlightJdbcMapVectorAccessor(
           (MapVector) vector, getCurrentRow, setCursorWasNull);
