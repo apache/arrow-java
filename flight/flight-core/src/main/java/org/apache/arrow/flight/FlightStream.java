@@ -355,6 +355,7 @@ public class FlightStream implements AutoCloseable {
     try {
       return root.get();
     } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
       throw CallStatus.INTERNAL.withCause(e).toRuntimeException();
     } catch (ExecutionException e) {
       throw StatusUtils.fromThrowable(e.getCause());
