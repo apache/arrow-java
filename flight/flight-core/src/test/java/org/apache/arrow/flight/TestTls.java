@@ -21,12 +21,15 @@ import static org.apache.arrow.flight.Location.forGrpcInsecure;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.FileInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
@@ -135,6 +138,29 @@ public class TestTls {
           FlightServer.builder(a, forGrpcInsecure(LOCALHOST, 0), producer)
               .useMTlsClientVerification(FlightTestUtil.exampleTlsRootCert().toFile());
       assertThrows(IllegalArgumentException.class, builder::build);
+    }
+  }
+
+  /** Client verification is also rejected on a grpc+tls location, and the CA stream is closed. */
+  @Test
+  public void rejectMutualTlsWithoutTlsOnTlsLocation() throws IOException {
+    final AtomicBoolean closed = new AtomicBoolean();
+    try (BufferAllocator a = new RootAllocator(Long.MAX_VALUE);
+        Producer producer = new Producer();
+        InputStream ca =
+            new FilterInputStream(
+                new FileInputStream(FlightTestUtil.exampleTlsRootCert().toFile())) {
+              @Override
+              public void close() throws IOException {
+                closed.set(true);
+                super.close();
+              }
+            }) {
+      final FlightServer.Builder builder =
+          FlightServer.builder(a, Location.forGrpcTls(LOCALHOST, 0), producer)
+              .useMTlsClientVerification(ca);
+      assertThrows(IllegalArgumentException.class, builder::build);
+      assertTrue(closed.get());
     }
   }
 
