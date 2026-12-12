@@ -152,6 +152,39 @@ public class TestAccountant {
     assertEquals(0, parent.getAllocatedMemory());
   }
 
+  @Test
+  public void concurrentLostCasReleasesParentChargeAndTrimsDetails() throws Exception {
+    // Reservation 0 and a contended child: every request escalates to the parent and many lose
+    // the child CAS, exercising the parent release and details trimming on retry. The small parent
+    // limit forces failures so the details pass also runs under contention.
+    final Accountant parent = new Accountant(null, "parent", 0, 64 * 4);
+    final Accountant child = new Accountant(parent, "child", 0, Long.MAX_VALUE);
+    final AtomicInteger staleDetails = new AtomicInteger();
+
+    runConcurrent(
+        8,
+        2000,
+        t -> {
+          for (int i = 0; i < 100; i++) {
+            AllocationOutcome outcome = child.allocateBytes(64);
+            if (outcome.isOk()) {
+              child.releaseBytes(64);
+            }
+            // At most one entry per level (child, parent) may survive a retry.
+            if (outcome.getDetails().isPresent()
+                && outcome.getDetails().get().allocEntries.size() > 2) {
+              staleDetails.incrementAndGet();
+            }
+          }
+        });
+
+    assertEquals(0, staleDetails.get());
+    assertEquals(0, child.getAllocatedMemory());
+    assertEquals(0, parent.getAllocatedMemory());
+    child.close();
+    parent.close();
+  }
+
   private void runConcurrent(int threads, int rounds, IntConsumer task) throws Exception {
     final CyclicBarrier barrier = new CyclicBarrier(threads);
     final AtomicReference<Throwable> failure = new AtomicReference<>();
