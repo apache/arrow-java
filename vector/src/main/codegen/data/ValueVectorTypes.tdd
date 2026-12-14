@@ -69,6 +69,13 @@
         { class: "Int", valueHolder: "IntHolder"},
         { class: "UInt4", valueHolder: "UInt4Holder" },
         { class: "Float4", javaType: "float" , boxedType: "Float", fields: [{name: "value", type: "float"}]},
+        {
+          class: "Decimal32", javaType: "ArrowBuf", boxedType: "ArrowBuf",
+          maxPrecisionDigits: 9, nDecimalDigits: 1, friendlyType: "BigDecimal",
+          typeParams: [ {name: "scale", type: "int"}, { name: "precision", type: "int"}],
+          arrowType: "org.apache.arrow.vector.types.pojo.ArrowType.Decimal",
+          fields: [{name: "start", type: "long"}, {name: "buffer", type: "ArrowBuf"}]
+        },
         { class: "DateDay" },
         { class: "IntervalYear", javaType: "int", friendlyType: "Period" },
         { class: "TimeSec" },
@@ -112,22 +119,6 @@
                                      arrowTypeConstructorParams: ["org.apache.arrow.vector.types.TimeUnit.NANOSECOND", "timezone"] },
         { class: "TimeMicro" },
         { class: "TimeNano" }
-      ]
-    },
-    {
-      major: "Fixed",
-      width: 4,
-      javaType: "ArrowBuf",
-      boxedType: "ArrowBuf",
-
-      minor: [
-        {
-          class: "Decimal32",
-          maxPrecisionDigits: 9, nDecimalDigits: 1, friendlyType: "BigDecimal",
-          typeParams: [ {name: "scale", type: "int"}, { name: "precision", type: "int"}],
-          arrowType: "org.apache.arrow.vector.types.pojo.ArrowType.Decimal",
-          fields: [{name: "start", type: "long"}, {name: "buffer", type: "ArrowBuf"}]
-        }
       ]
     },
     {

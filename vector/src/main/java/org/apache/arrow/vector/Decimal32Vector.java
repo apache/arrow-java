@@ -19,10 +19,9 @@ package org.apache.arrow.vector;
 import static org.apache.arrow.vector.NullCheckingForGet.NULL_CHECKING_ENABLED;
 
 import java.math.BigDecimal;
-import java.nio.ByteOrder;
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
-import org.apache.arrow.memory.util.MemoryUtil;
+import org.apache.arrow.util.Preconditions;
 import org.apache.arrow.vector.complex.impl.Decimal32ReaderImpl;
 import org.apache.arrow.vector.complex.reader.FieldReader;
 import org.apache.arrow.vector.holders.Decimal32Holder;
@@ -35,368 +34,118 @@ import org.apache.arrow.vector.util.DecimalUtility;
 import org.apache.arrow.vector.util.TransferPair;
 import org.apache.arrow.vector.validate.ValidateUtil;
 
-/**
- * Decimal32Vector implements a fixed width vector (4 bytes) of decimal values which could be null.
- * A validity buffer (bit vector) is maintained to track which elements in the vector are null.
- */
+/** A nullable decimal vector storing up to nine digits in a signed four-byte integer. */
 public final class Decimal32Vector extends BaseFixedWidthVector
     implements ValueIterableVector<BigDecimal> {
   public static final int MAX_PRECISION = 9;
-  public static final byte TYPE_WIDTH = 4;
-  private static final boolean LITTLE_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
+  public static final byte TYPE_WIDTH = Integer.BYTES;
 
-  private final int precision;
-  private final int scale;
+  private final ArrowType.Decimal type;
 
-  /**
-   * Instantiate a Decimal32Vector. This doesn't allocate any memory for the data in vector.
-   *
-   * @param name name of the vector
-   * @param allocator allocator for memory management.
-   */
+  /** Creates a nullable vector with the given precision and scale. */
   public Decimal32Vector(String name, BufferAllocator allocator, int precision, int scale) {
-    this(
-        name,
-        FieldType.nullable(new ArrowType.Decimal(precision, scale, /* bitWidth= */ TYPE_WIDTH * 8)),
-        allocator);
+    this(Field.nullable(name, new ArrowType.Decimal(precision, scale, Integer.SIZE)), allocator);
   }
 
-  /**
-   * Instantiate a Decimal32Vector. This doesn't allocate any memory for the data in vector.
-   *
-   * @param name name of the vector
-   * @param fieldType type of Field materialized by this vector
-   * @param allocator allocator for memory management.
-   */
+  /** Creates a vector with the given field type. */
   public Decimal32Vector(String name, FieldType fieldType, BufferAllocator allocator) {
     this(new Field(name, fieldType, null), allocator);
   }
 
-  /**
-   * Instantiate a Decimal32Vector. This doesn't allocate any memory for the data in vector.
-   *
-   * @param field field materialized by this vector
-   * @param allocator allocator for memory management.
-   */
+  /** Creates a vector for the given field. */
   public Decimal32Vector(Field field, BufferAllocator allocator) {
     super(field, allocator, TYPE_WIDTH);
-    ArrowType.Decimal arrowType = (ArrowType.Decimal) field.getFieldType().getType();
-    this.precision = arrowType.getPrecision();
-    this.scale = arrowType.getScale();
+    type = (ArrowType.Decimal) field.getType();
   }
 
   @Override
   protected FieldReader getReaderImpl() {
-    return new Decimal32ReaderImpl(Decimal32Vector.this);
+    return new Decimal32ReaderImpl(this);
   }
 
-  /**
-   * Get minor type for this vector. The vector holds values belonging to a particular type.
-   *
-   * @return {@link org.apache.arrow.vector.types.Types.MinorType}
-   */
   @Override
   public MinorType getMinorType() {
     return MinorType.DECIMAL32;
   }
 
-  /*----------------------------------------------------------------*
-  |                                                                |
-  |          vector value retrieval methods                        |
-  |                                                                |
-  *----------------------------------------------------------------*/
+  /** Returns the maximum number of decimal digits. */
+  public int getPrecision() {
+    return type.getPrecision();
+  }
 
-  /**
-   * Get the element at the given index from the vector.
-   *
-   * @param index position of element
-   * @return element at given index
-   */
-  public ArrowBuf get(int index) throws IllegalStateException {
-    if (NULL_CHECKING_ENABLED && isSet(index) == 0) {
+  /** Returns the scale shared by all values in this vector. */
+  public int getScale() {
+    return type.getScale();
+  }
+
+  /** Returns a view of the four native-endian bytes at the given index. */
+  public ArrowBuf get(int index) {
+    if (NULL_CHECKING_ENABLED && isNull(index)) {
       throw new IllegalStateException("Value at index is null");
     }
     return valueBuffer.slice((long) index * TYPE_WIDTH, TYPE_WIDTH);
   }
 
-  /**
-   * Get the element at the given index from the vector and sets the state in holder. If element at
-   * given index is null, holder.isSet will be zero.
-   *
-   * @param index position of element
-   */
+  /** Points the holder at the value, or clears its validity flag for a null. */
   public void get(int index, NullableDecimal32Holder holder) {
-    if (isSet(index) == 0) {
-      holder.isSet = 0;
-      return;
+    holder.isSet = isSet(index);
+    if (holder.isSet != 0) {
+      holder.buffer = valueBuffer;
+      holder.start = (long) index * TYPE_WIDTH;
+      holder.precision = getPrecision();
+      holder.scale = getScale();
     }
-    holder.isSet = 1;
-    holder.buffer = valueBuffer;
-    holder.precision = precision;
-    holder.scale = scale;
-    holder.start = (long) index * TYPE_WIDTH;
   }
 
-  /**
-   * Same as {@link #get(int)}.
-   *
-   * @param index position of element
-   * @return element at given index
-   */
   @Override
   public BigDecimal getObject(int index) {
-    if (isSet(index) == 0) {
-      return null;
-    } else {
-      return getObjectNotNull(index);
-    }
+    return isNull(index) ? null : getObjectNotNull(index);
   }
 
-  /**
-   * Same as {@link #getObject(int)} but does not check for null.
-   *
-   * @param index position of element
-   * @return element at given index
-   */
+  /** Reads the value without checking the validity bit. */
   public BigDecimal getObjectNotNull(int index) {
-    return DecimalUtility.getBigDecimalFromArrowBuf(valueBuffer, index, scale, TYPE_WIDTH);
+    return BigDecimal.valueOf(valueBuffer.getInt((long) index * TYPE_WIDTH), getScale());
   }
 
-  /** Return precision for the decimal value. */
-  public int getPrecision() {
-    return precision;
-  }
-
-  /** Return scale for the decimal value. */
-  public int getScale() {
-    return scale;
-  }
-
-  /*----------------------------------------------------------------*
-  |                                                                |
-  |          vector value setter methods                           |
-  |                                                                |
-  *----------------------------------------------------------------*/
-
-  /**
-   * Set the element at the given index to the given value.
-   *
-   * @param index position of element
-   * @param buffer ArrowBuf containing decimal value.
-   */
-  public void set(int index, ArrowBuf buffer) {
-    BitVectorHelper.setBit(validityBuffer, index);
-    valueBuffer.setBytes((long) index * TYPE_WIDTH, buffer, 0, TYPE_WIDTH);
-  }
-
-  /**
-   * Set the decimal element at given index to the provided array of bytes. Decimal is now
-   * implemented as Native Endian. This API allows the user to pass a decimal value in the form of
-   * byte array in BE byte order.
-   *
-   * <p>Consumers of Arrow code can use this API instead of first swapping the source bytes (doing a
-   * write and read) and then finally writing to ArrowBuf of decimal vector.
-   *
-   * <p>This method takes care of adding the necessary padding if the length of byte array is less
-   * than 4 (length of decimal type).
-   *
-   * @param index position of element
-   * @param value array of bytes containing decimal in big endian byte order.
-   */
-  public void setBigEndian(int index, byte[] value) {
-    final int length = value.length;
-    if (length > TYPE_WIDTH) {
-      throw new IllegalArgumentException(
-          "Invalid decimal value length. Valid length in [0 - " + TYPE_WIDTH + "], got " + length);
-    }
-    BitVectorHelper.setBit(validityBuffer, index);
-
-    // do the bound check.
-    valueBuffer.checkBytes((long) index * TYPE_WIDTH, (long) (index + 1) * TYPE_WIDTH);
-
-    long outAddress = valueBuffer.memoryAddress() + (long) index * TYPE_WIDTH;
-    if (length == 0) {
-      MemoryUtil.setMemory(outAddress, Decimal32Vector.TYPE_WIDTH, (byte) 0);
-      return;
-    }
-    if (LITTLE_ENDIAN) {
-      // swap bytes to convert BE to LE
-      for (int byteIdx = 0; byteIdx < length; ++byteIdx) {
-        MemoryUtil.putByte(outAddress + byteIdx, value[length - 1 - byteIdx]);
-      }
-      if (length < TYPE_WIDTH) {
-        // sign extend
-        final byte pad = (byte) (value[0] < 0 ? 0xFF : 0x00);
-        MemoryUtil.setMemory(outAddress + length, Decimal32Vector.TYPE_WIDTH - length, pad);
-      }
-    } else {
-      // copy data from value to outAddress
-      MemoryUtil.copyToMemory(value, 0, outAddress + Decimal32Vector.TYPE_WIDTH - length, length);
-      if (length < TYPE_WIDTH) {
-        // sign extend
-        final byte pad = (byte) (value[0] < 0 ? 0xFF : 0x00);
-        MemoryUtil.setMemory(outAddress, Decimal32Vector.TYPE_WIDTH - length, pad);
-      }
-    }
-  }
-
-  /**
-   * Set the element at the given index to the given value.
-   *
-   * @param index position of element
-   * @param start start index of data in the buffer
-   * @param buffer ArrowBuf containing decimal value.
-   */
-  public void set(int index, long start, ArrowBuf buffer) {
-    BitVectorHelper.setBit(validityBuffer, index);
-    valueBuffer.setBytes((long) index * TYPE_WIDTH, buffer, start, TYPE_WIDTH);
-  }
-
-  /**
-   * Set the element at the given index to the given value.
-   *
-   * @param index position of element
-   * @param value BigDecimal containing decimal value.
-   */
+  /** Stores a decimal after checking its precision and scale. */
   public void set(int index, BigDecimal value) {
-    DecimalUtility.checkPrecisionAndScale(value, precision, scale);
-    BitVectorHelper.setBit(validityBuffer, index);
-    DecimalUtility.writeBigDecimalToArrowBuf(value, valueBuffer, index, TYPE_WIDTH);
+    DecimalUtility.checkPrecisionAndScale(value, getPrecision(), getScale());
+    set(index, value.unscaledValue().intValueExact());
   }
 
-  /**
-   * Set the element at the given index to the given value.
-   *
-   * @param index position of element
-   * @param value long value.
-   */
+  /** Stores an unscaled value, checking the storage width. Use validateFull to check precision. */
   public void set(int index, long value) {
-    // write the value first: it range-checks and may throw, and the slot must
-    // not be marked valid if the write does not happen.
-    DecimalUtility.writeLongToArrowBuf(value, valueBuffer, index, TYPE_WIDTH);
+    Preconditions.checkArgument(
+        value == (int) value, "Decimal value does not fit in 32 bits: %s", value);
+    valueBuffer.setInt((long) index * TYPE_WIDTH, (int) value);
     BitVectorHelper.setBit(validityBuffer, index);
   }
 
-  /**
-   * Set the element at the given index to the value set in data holder. If the value in holder is
-   * not indicated as set, element in the at the given index will be null.
-   *
-   * @param index position of element
-   * @param holder nullable data holder for value of element
-   */
-  public void set(int index, NullableDecimal32Holder holder) throws IllegalArgumentException {
-    if (holder.isSet < 0) {
-      throw new IllegalArgumentException();
-    } else if (holder.isSet > 0) {
-      BitVectorHelper.setBit(validityBuffer, index);
-      valueBuffer.setBytes((long) index * TYPE_WIDTH, holder.buffer, holder.start, TYPE_WIDTH);
-    } else {
-      BitVectorHelper.unsetBit(validityBuffer, index);
+  /** Stores a signed big-endian integer of up to four bytes. An empty array represents zero. */
+  public void setBigEndian(int index, byte[] value) {
+    Preconditions.checkArgument(
+        value.length <= TYPE_WIDTH,
+        "Invalid decimal value length. Valid length in [0 - 4], got %s",
+        value.length);
+    // Widen the first byte with its sign and append the remaining bytes unsigned.
+    int unscaled = value.length == 0 ? 0 : value[0];
+    for (int i = 1; i < value.length; i++) {
+      unscaled = (unscaled << 8) | (value[i] & 0xff);
     }
+    set(index, unscaled);
   }
 
-  /**
-   * Set the element at the given index to the value set in data holder.
-   *
-   * @param index position of element
-   * @param holder data holder for value of element
-   */
-  public void set(int index, Decimal32Holder holder) {
-    BitVectorHelper.setBit(validityBuffer, index);
-    valueBuffer.setBytes((long) index * TYPE_WIDTH, holder.buffer, holder.start, TYPE_WIDTH);
+  /** Copies the first four native-endian bytes from the buffer. */
+  public void set(int index, ArrowBuf buffer) {
+    set(index, 0, buffer);
   }
 
-  /**
-   * Same as {@link #set(int, ArrowBuf)} except that it handles the case when index is greater than
-   * or equal to existing value capacity {@link #getValueCapacity()}.
-   *
-   * @param index position of element
-   * @param buffer ArrowBuf containing decimal value.
-   */
-  public void setSafe(int index, ArrowBuf buffer) {
-    handleSafe(index);
-    set(index, buffer);
+  /** Copies four native-endian bytes from the given byte offset. */
+  public void set(int index, long start, ArrowBuf buffer) {
+    set(index, buffer.getInt(start));
   }
 
-  /**
-   * Same as {@link #setBigEndian(int, byte[])} except that it handles the case when index is
-   * greater than or equal to existing value capacity {@link #getValueCapacity()}.
-   */
-  public void setBigEndianSafe(int index, byte[] value) {
-    handleSafe(index);
-    setBigEndian(index, value);
-  }
-
-  /**
-   * Same as {@link #set(int, long, ArrowBuf)} except that it handles the case when index is greater
-   * than or equal to existing value capacity {@link #getValueCapacity()}.
-   *
-   * @param index position of element
-   * @param start start index of data in the buffer
-   * @param buffer ArrowBuf containing decimal value.
-   */
-  public void setSafe(int index, long start, ArrowBuf buffer) {
-    handleSafe(index);
-    set(index, start, buffer);
-  }
-
-  /**
-   * Same as {@link #set(int, BigDecimal)} except that it handles the case when index is greater
-   * than or equal to existing value capacity {@link #getValueCapacity()}.
-   *
-   * @param index position of element
-   * @param value BigDecimal containing decimal value.
-   */
-  public void setSafe(int index, BigDecimal value) {
-    handleSafe(index);
-    set(index, value);
-  }
-
-  /**
-   * Same as {@link #set(int, long)} except that it handles the case when index is greater than or
-   * equal to existing value capacity {@link #getValueCapacity()}.
-   *
-   * @param index position of element
-   * @param value long value.
-   */
-  public void setSafe(int index, long value) {
-    handleSafe(index);
-    set(index, value);
-  }
-
-  /**
-   * Same as {@link #set(int, NullableDecimal32Holder)} except that it handles the case when index
-   * is greater than or equal to existing value capacity {@link #getValueCapacity()}.
-   *
-   * @param index position of element
-   * @param holder nullable data holder for value of element
-   */
-  public void setSafe(int index, NullableDecimal32Holder holder) throws IllegalArgumentException {
-    handleSafe(index);
-    set(index, holder);
-  }
-
-  /**
-   * Same as {@link #set(int, Decimal32Holder)} except that it handles the case when index is
-   * greater than or equal to existing value capacity {@link #getValueCapacity()}.
-   *
-   * @param index position of element
-   * @param holder data holder for value of element
-   */
-  public void setSafe(int index, Decimal32Holder holder) {
-    handleSafe(index);
-    set(index, holder);
-  }
-
-  /**
-   * Store the given value at a particular position in the vector. isSet indicates whether the value
-   * is NULL or not.
-   *
-   * @param index position of the new value
-   * @param isSet 0 for NULL value, 1 otherwise
-   * @param start start position of the value in the buffer
-   * @param buffer buffer containing the value to be stored in the vector
-   */
+  /** Copies the value at the given byte offset, or sets null when isSet is zero. */
   public void set(int index, int isSet, long start, ArrowBuf buffer) {
     if (isSet > 0) {
       set(index, start, buffer);
@@ -405,116 +154,111 @@ public final class Decimal32Vector extends BaseFixedWidthVector
     }
   }
 
-  /**
-   * Same as {@link #set(int, int, long, ArrowBuf)} except that it handles the case when the
-   * position of new value is beyond the current value capacity of the vector.
-   *
-   * @param index position of the new value
-   * @param isSet 0 for NULL value, 1 otherwise
-   * @param start start position of the value in the buffer
-   * @param buffer buffer containing the value to be stored in the vector
-   */
+  /** Copies the holder's unscaled value. */
+  public void set(int index, Decimal32Holder holder) {
+    set(index, holder.start, holder.buffer);
+  }
+
+  /** Copies the holder's unscaled value or null. */
+  public void set(int index, NullableDecimal32Holder holder) {
+    Preconditions.checkArgument(holder.isSet >= 0);
+    set(index, holder.isSet, holder.start, holder.buffer);
+  }
+
+  /** Like {@link #set(int, BigDecimal)}, growing the vector if needed. */
+  public void setSafe(int index, BigDecimal value) {
+    handleSafe(index);
+    set(index, value);
+  }
+
+  /** Like {@link #set(int, long)}, growing the vector if needed. */
+  public void setSafe(int index, long value) {
+    handleSafe(index);
+    set(index, value);
+  }
+
+  /** Like {@link #setBigEndian(int, byte[])}, growing the vector if needed. */
+  public void setBigEndianSafe(int index, byte[] value) {
+    handleSafe(index);
+    setBigEndian(index, value);
+  }
+
+  /** Like {@link #set(int, ArrowBuf)}, growing the vector if needed. */
+  public void setSafe(int index, ArrowBuf buffer) {
+    setSafe(index, 0, buffer);
+  }
+
+  /** Like {@link #set(int, long, ArrowBuf)}, growing the vector if needed. */
+  public void setSafe(int index, long start, ArrowBuf buffer) {
+    handleSafe(index);
+    set(index, start, buffer);
+  }
+
+  /** Like {@link #set(int, int, long, ArrowBuf)}, growing the vector if needed. */
   public void setSafe(int index, int isSet, long start, ArrowBuf buffer) {
     handleSafe(index);
     set(index, isSet, start, buffer);
   }
 
+  /** Like {@link #set(int, Decimal32Holder)}, growing the vector if needed. */
+  public void setSafe(int index, Decimal32Holder holder) {
+    handleSafe(index);
+    set(index, holder);
+  }
+
+  /** Like {@link #set(int, NullableDecimal32Holder)}, growing the vector if needed. */
+  public void setSafe(int index, NullableDecimal32Holder holder) {
+    handleSafe(index);
+    set(index, holder);
+  }
+
   @Override
   public void validateScalars() {
-    for (int i = 0; i < getValueCount(); ++i) {
+    for (int i = 0; i < getValueCount(); i++) {
       BigDecimal value = getObject(i);
       if (value != null) {
         ValidateUtil.validateOrThrow(
-            DecimalUtility.checkPrecisionAndScaleNoThrow(value, getPrecision(), getScale()),
-            "Invalid value for Decimal32Vector at position "
-                + i
-                + ". Value does not fit in precision "
-                + getPrecision()
-                + " and scale "
-                + getScale()
-                + ".");
+            value.precision() <= getPrecision(),
+            "Value at index %s exceeds decimal precision %s.",
+            i,
+            getPrecision());
       }
     }
   }
 
-  /*----------------------------------------------------------------*
-  |                                                                |
-  |                      vector transfer                           |
-  |                                                                |
-  *----------------------------------------------------------------*/
-
-  /**
-   * Construct a TransferPair comprising this and a target vector of the same type.
-   *
-   * @param ref name of the target vector
-   * @param allocator allocator for the target vector
-   * @return {@link TransferPair}
-   */
   @Override
   public TransferPair getTransferPair(String ref, BufferAllocator allocator) {
-    return new TransferImpl(ref, allocator);
+    return makeTransferPair(new Decimal32Vector(ref, field.getFieldType(), allocator));
   }
 
-  /**
-   * Construct a TransferPair comprising this and a target vector of the same type.
-   *
-   * @param field Field object used by the target vector
-   * @param allocator allocator for the target vector
-   * @return {@link TransferPair}
-   */
   @Override
   public TransferPair getTransferPair(Field field, BufferAllocator allocator) {
-    return new TransferImpl(field, allocator);
+    return makeTransferPair(new Decimal32Vector(field, allocator));
   }
 
-  /**
-   * Construct a TransferPair with a desired target vector of the same type.
-   *
-   * @param to target vector
-   * @return {@link TransferPair}
-   */
   @Override
-  public TransferPair makeTransferPair(ValueVector to) {
-    return new TransferImpl((Decimal32Vector) to);
-  }
+  public TransferPair makeTransferPair(ValueVector target) {
+    Decimal32Vector to = (Decimal32Vector) target;
+    return new TransferPair() {
+      @Override
+      public Decimal32Vector getTo() {
+        return to;
+      }
 
-  private class TransferImpl implements TransferPair {
-    Decimal32Vector to;
+      @Override
+      public void transfer() {
+        transferTo(to);
+      }
 
-    public TransferImpl(String ref, BufferAllocator allocator) {
-      to =
-          (Decimal32Vector.this.field != null && Decimal32Vector.this.field.getFieldType() != null)
-              ? new Decimal32Vector(ref, Decimal32Vector.this.field.getFieldType(), allocator)
-              : new Decimal32Vector(
-                  ref, allocator, Decimal32Vector.this.precision, Decimal32Vector.this.scale);
-    }
+      @Override
+      public void splitAndTransfer(int startIndex, int length) {
+        splitAndTransferTo(startIndex, length, to);
+      }
 
-    public TransferImpl(Field field, BufferAllocator allocator) {
-      to = new Decimal32Vector(field, allocator);
-    }
-
-    public TransferImpl(Decimal32Vector to) {
-      this.to = to;
-    }
-
-    @Override
-    public Decimal32Vector getTo() {
-      return to;
-    }
-
-    @Override
-    public void transfer() {
-      transferTo(to);
-    }
-
-    @Override
-    public void splitAndTransfer(int startIndex, int length) {
-      splitAndTransferTo(startIndex, length, to);
-    }
-
-    @Override
-    public void copyValueSafe(int fromIndex, int toIndex) {
-      to.copyFromSafe(fromIndex, toIndex, Decimal32Vector.this);
-    }
+      @Override
+      public void copyValueSafe(int fromIndex, int toIndex) {
+        to.copyFromSafe(fromIndex, toIndex, Decimal32Vector.this);
+      }
+    };
   }
 }

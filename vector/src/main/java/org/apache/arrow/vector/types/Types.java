@@ -962,14 +962,13 @@ public class Types {
 
           @Override
           public MinorType visit(Decimal type) {
-            switch (type.getBitWidth()) {
-              case 32:
-                return MinorType.DECIMAL32;
-              case 256:
-                return MinorType.DECIMAL256;
-              default:
-                return MinorType.DECIMAL;
+            if (type.getBitWidth() == 32) {
+              return MinorType.DECIMAL32;
             }
+            if (type.getBitWidth() == 256) {
+              return MinorType.DECIMAL256;
+            }
+            return MinorType.DECIMAL;
           }
 
           @Override

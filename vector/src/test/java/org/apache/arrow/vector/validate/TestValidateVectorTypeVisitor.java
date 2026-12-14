@@ -272,6 +272,7 @@ public class TestValidateVectorTypeVisitor {
 
   @Test
   public void testDecimalVector() {
+    testPositiveCase(() -> new Decimal32Vector("dec", allocator, 9, 2));
     testPositiveCase(
         () ->
             new DecimalVector(
@@ -286,10 +287,6 @@ public class TestValidateVectorTypeVisitor {
                 allocator));
     testPositiveCase(
         () ->
-            new Decimal32Vector(
-                "dec", FieldType.nullable(ArrowType.Decimal.createDecimal(9, 2, 32)), allocator));
-    testPositiveCase(
-        () ->
             new Decimal256Vector(
                 "dec",
                 FieldType.nullable(ArrowType.Decimal.createDecimal(50, 10, 256)),
@@ -300,6 +297,7 @@ public class TestValidateVectorTypeVisitor {
                 "dec",
                 FieldType.nullable(ArrowType.Decimal.createDecimal(76, 10, 256)),
                 allocator));
+    testNegativeCase(() -> new Decimal32Vector("dec", allocator, 10, 2));
     testNegativeCase(
         () ->
             new DecimalVector(
