@@ -56,15 +56,16 @@ public class ArrowFlightJdbcDataSource implements DataSource {
    * @return the {@link Properties} for this data source.
    */
   protected final Properties getProperties(final String username, final String password) {
-    final Properties newProperties = new Properties();
-    newProperties.putAll(this.properties);
+    // Lower-case first so that the entries below replace a user or password that this data
+    // source was configured with under another spelling.
+    final Properties newProperties = ArrowFlightJdbcDriver.lowerCasePropertyKeys(this.properties);
     if (username != null) {
-      newProperties.replace(ArrowFlightConnectionProperty.USER.camelName(), username);
+      newProperties.put(ArrowFlightConnectionProperty.USER.camelName(), username);
     }
     if (password != null) {
-      newProperties.replace(ArrowFlightConnectionProperty.PASSWORD.camelName(), password);
+      newProperties.put(ArrowFlightConnectionProperty.PASSWORD.camelName(), password);
     }
-    return ArrowFlightJdbcDriver.lowerCasePropertyKeys(newProperties);
+    return newProperties;
   }
 
   /**

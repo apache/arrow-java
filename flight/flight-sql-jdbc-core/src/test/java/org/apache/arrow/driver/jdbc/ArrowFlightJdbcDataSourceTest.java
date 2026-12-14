@@ -356,4 +356,21 @@ public class ArrowFlightJdbcDataSourceTest {
       assertTrue(connection.isValid(0));
     }
   }
+
+  // getConnection(user, password) must apply the credentials it is handed even when this data
+  // source was not configured with a user and password of its own.
+  @Test
+  public void testDataSourceAppliesCredentialsAbsentFromProperties() throws Exception {
+    final ArrowFlightJdbcDataSource dataSource =
+        ArrowFlightJdbcDataSource.createNewDataSource(
+            baseProperties(FLIGHT_SERVER_TEST_EXTENSION.getPort()));
+
+    final Properties connectionProperties = dataSource.getProperties("user1", "pass1");
+    assertEquals("user1", connectionProperties.get("user"));
+    assertEquals("pass1", connectionProperties.get("password"));
+
+    try (Connection connection = dataSource.getConnection("user1", "pass1")) {
+      assertTrue(connection.isValid(0));
+    }
+  }
 }
