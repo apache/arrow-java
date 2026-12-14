@@ -19,21 +19,29 @@ package org.apache.arrow.driver.jdbc.accessor.impl.complex;
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.sql.SQLException;
 import java.sql.Struct;
+import java.sql.Timestamp;
+import java.util.Calendar;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
+import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessorFactory;
 import org.apache.arrow.driver.jdbc.utils.AccessorTestUtils;
 import org.apache.arrow.driver.jdbc.utils.RootAllocatorTestExtension;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
+import org.apache.arrow.vector.TimeStampMilliVector;
 import org.apache.arrow.vector.complex.ListVector;
 import org.apache.arrow.vector.complex.StructVector;
 import org.apache.arrow.vector.complex.UnionVector;
 import org.apache.arrow.vector.complex.impl.UnionListWriter;
 import org.apache.arrow.vector.holders.NullableBitHolder;
+import org.apache.arrow.vector.types.TimeUnit;
 import org.apache.arrow.vector.types.Types;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.FieldType;
@@ -134,6 +142,31 @@ public class ArrowFlightJdbcStructVectorAccessorTest {
 
           assertThat(struct.getAttributes(), equalTo(expected));
         });
+  }
+
+  @Test
+  public void testShouldGetStructReadTimestampsWithCalendar() throws Exception {
+    try (StructVector rootVector =
+        StructVector.empty("", rootAllocatorTestExtension.getRootAllocator())) {
+      FieldType timestampType =
+          FieldType.nullable(new ArrowType.Timestamp(TimeUnit.MILLISECOND, null));
+      TimeStampMilliVector timestamps =
+          rootVector.addOrGet("ts", timestampType, TimeStampMilliVector.class);
+      timestamps.setSafe(0, 1_700_000_000_000L);
+      rootVector.setIndexDefined(0);
+      rootVector.setValueCount(1);
+
+      Calendar calendar = Calendar.getInstance(TimeZone.getTimeZone("GMT+14:00"), Locale.ROOT);
+      ArrowFlightJdbcStructVectorAccessor accessor =
+          new ArrowFlightJdbcStructVectorAccessor(
+              rootVector, () -> 0, (boolean wasNull) -> {}, calendar);
+      Timestamp expected =
+          ArrowFlightJdbcAccessorFactory.createAccessor(
+                  timestamps, () -> 0, (boolean wasNull) -> {})
+              .getTimestamp(calendar);
+
+      assertArrayEquals(new Object[] {expected}, accessor.getStruct().getAttributes());
+    }
   }
 
   @Test

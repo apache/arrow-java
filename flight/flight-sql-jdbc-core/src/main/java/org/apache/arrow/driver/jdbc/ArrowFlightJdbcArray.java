@@ -20,15 +20,18 @@ import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.sql.Struct;
 import java.util.Arrays;
 import java.util.Map;
 import org.apache.arrow.driver.jdbc.accessor.impl.complex.AbstractArrowFlightJdbcListVectorAccessor;
+import org.apache.arrow.driver.jdbc.accessor.impl.complex.ArrowFlightJdbcStructVectorAccessor;
 import org.apache.arrow.driver.jdbc.utils.SqlTypes;
 import org.apache.arrow.memory.util.LargeMemoryUtil;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.arrow.vector.IntVector;
 import org.apache.arrow.vector.ValueVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
+import org.apache.arrow.vector.complex.StructVector;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.util.JsonStringArrayList;
 import org.apache.arrow.vector.util.TransferPair;
@@ -95,10 +98,36 @@ public class ArrowFlightJdbcArray implements Array {
     }
   }
 
-  private static Object getArrayNoBoundCheck(ValueVector dataVector, long start, long count) {
+  private static Object getArrayNoBoundCheck(ValueVector dataVector, long start, long count)
+      throws SQLException {
+    if (dataVector instanceof StructVector) {
+      return getStructsNoBoundCheck((StructVector) dataVector, start, count);
+    }
+    return getValuesNoBoundCheck(dataVector, start, count);
+  }
+
+  private static Object[] getValuesNoBoundCheck(ValueVector dataVector, long start, long count) {
     Object[] result = new Object[LargeMemoryUtil.checkedCastToInt(count)];
     for (int i = 0; i < count; i++) {
       result[i] = dataVector.getObject(LargeMemoryUtil.checkedCastToInt(start + i));
+    }
+
+    return result;
+  }
+
+  /**
+   * The base type of a struct array is STRUCT, so its elements are {@link Struct} objects. Like
+   * {@link #getResultSet()}, they read date and time attributes in the default time zone.
+   */
+  private static Struct[] getStructsNoBoundCheck(StructVector dataVector, long start, long count)
+      throws SQLException {
+    int[] row = new int[1];
+    ArrowFlightJdbcStructVectorAccessor accessor =
+        new ArrowFlightJdbcStructVectorAccessor(dataVector, () -> row[0], (boolean wasNull) -> {});
+    Struct[] result = new Struct[LargeMemoryUtil.checkedCastToInt(count)];
+    for (int i = 0; i < result.length; i++) {
+      row[0] = LargeMemoryUtil.checkedCastToInt(start + i);
+      result[i] = accessor.getStruct();
     }
 
     return result;
@@ -173,12 +202,8 @@ public class ArrowFlightJdbcArray implements Array {
   @Override
   public String toString() {
     JsonStringArrayList<Object> array = new JsonStringArrayList<>((int) this.valuesCount);
-
-    try {
-      array.addAll(Arrays.asList((Object[]) getArray()));
-    } catch (SQLException e) {
-      throw new RuntimeException(e);
-    }
+    array.addAll(
+        Arrays.asList(getValuesNoBoundCheck(this.dataVector, this.startOffset, this.valuesCount)));
 
     return array.toString();
   }
