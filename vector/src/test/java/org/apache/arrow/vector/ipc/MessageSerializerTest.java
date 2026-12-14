@@ -20,7 +20,6 @@ import static java.util.Arrays.asList;
 import static org.apache.arrow.memory.util.LargeMemoryUtil.checkedCastToInt;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -134,11 +133,12 @@ public class MessageSerializerTest {
   }
 
   @Test
-  public void testReadMessageWithContinuationTokenThenEndOfStream() throws IOException {
-    // A continuation token (0xFFFFFFFF) with no length prefix following it.
+  public void testReadMessageWithContinuationTokenThenEndOfStream() {
+    // A continuation token (0xFFFFFFFF) with no length prefix following it: the stream is
+    // truncated, not cleanly ended.
     byte[] bytes = new byte[] {(byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
     ReadChannel in = new ReadChannel(Channels.newChannel(new ByteArrayInputStream(bytes)));
-    assertNull(MessageSerializer.readMessage(in));
+    assertThrows(IOException.class, () -> MessageSerializer.readMessage(in));
   }
 
   @Test
