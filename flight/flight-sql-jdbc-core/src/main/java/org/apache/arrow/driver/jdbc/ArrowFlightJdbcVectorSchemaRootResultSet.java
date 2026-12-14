@@ -24,7 +24,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TimeZone;
-import org.apache.arrow.driver.jdbc.accessor.impl.numeric.ArrowFlightJdbcBaseIntVectorAccessor;
+import org.apache.arrow.driver.jdbc.accessor.ArrowFlightJdbcAccessor;
 import org.apache.arrow.driver.jdbc.utils.ConvertUtils;
 import org.apache.arrow.util.AutoCloseables;
 import org.apache.arrow.vector.VectorSchemaRoot;
@@ -32,7 +32,6 @@ import org.apache.arrow.vector.types.pojo.Schema;
 import org.apache.calcite.avatica.AvaticaConnection;
 import org.apache.calcite.avatica.AvaticaResultSet;
 import org.apache.calcite.avatica.AvaticaResultSetMetaData;
-import org.apache.calcite.avatica.AvaticaSite;
 import org.apache.calcite.avatica.AvaticaStatement;
 import org.apache.calcite.avatica.ColumnMetaData;
 import org.apache.calcite.avatica.Meta;
@@ -107,8 +106,8 @@ public class ArrowFlightJdbcVectorSchemaRootResultSet extends AvaticaResultSet {
   }
 
   /**
-   * Reads timestamps with time zones using the local calendar. Integer accessors return a class
-   * wide enough for unsigned values, and struct accessors return a map keyed by field name.
+   * Reads the value with {@link ArrowFlightJdbcAccessor#getJdbcObject}, except that struct columns
+   * return a map keyed by field name.
    *
    * @param columnIndex the first column is 1, the second is 2, ...
    * @return Object
@@ -126,14 +125,11 @@ public class ArrowFlightJdbcVectorSchemaRootResultSet extends AvaticaResultSet {
     }
 
     ColumnMetaData metaData = columnMetaDataList.get(columnIndex - 1);
-    if (metaData.type.id == Types.TIMESTAMP_WITH_TIMEZONE) {
-      return accessor.getTimestamp(localCalendar);
-    }
-    if (accessor instanceof ArrowFlightJdbcBaseIntVectorAccessor
-        || metaData.type.id == Types.STRUCT) {
+    if (metaData.type.id == Types.STRUCT) {
       return accessor.getObject();
     }
-    return AvaticaSite.get(accessor, metaData.type.id, true, localCalendar);
+    // ArrowFlightJdbcCursor creates every accessor of this result set.
+    return ((ArrowFlightJdbcAccessor) accessor).getJdbcObject(metaData.type.id, localCalendar);
   }
 
   @Override
