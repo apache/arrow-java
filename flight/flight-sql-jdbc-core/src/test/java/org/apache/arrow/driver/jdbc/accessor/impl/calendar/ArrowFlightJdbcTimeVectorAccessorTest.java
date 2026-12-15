@@ -29,6 +29,7 @@ import java.time.LocalTime;
 import java.time.temporal.ChronoField;
 import java.time.temporal.ChronoUnit;
 import java.util.Calendar;
+import java.util.SimpleTimeZone;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -294,6 +295,44 @@ public class ArrowFlightJdbcTimeVectorAccessorTest {
 
         // With no calendar, the default zone is used: 12:34:56.789 in Berlin = 11:34:56.789 UTC.
         // The old code returned the raw 45_296_789, which prints as 13:34:56.789 in Berlin.
+        assertThat(accessor.getTime(null).getTime(), is(41_696_789L));
+        assertThat(accessor.getTime(null).toString(), is("12:34:56.789"));
+      } finally {
+        TimeZone.setDefault(defaultTz);
+      }
+    }
+  }
+
+  @Test
+  public void testGetTimeWithCalendarInCustomTimeZone() throws Exception {
+    // 12:34:56.789 = 45_296_789 ms of the day
+    final int millisOfDay = (int) (LocalTime.parse("12:34:56.789").toNanoOfDay() / 1_000_000);
+    try (TimeMilliVector milliVector =
+        new TimeMilliVector("", rootAllocatorTestExtension.getRootAllocator())) {
+      milliVector.setSafe(0, millisOfDay);
+      milliVector.setValueCount(1);
+      this.vector = milliVector;
+      ArrowFlightJdbcTimeVectorAccessor accessor = accessorSupplier.supply(vector, () -> 0);
+
+      // 12:34:56.789 at UTC+1 = 11:34:56.789 UTC = 41_696_789 epoch ms.
+      // java.time has no zone for this ID.
+      Calendar customId = Calendar.getInstance(new SimpleTimeZone(3_600_000, "MyCustomZone"));
+      assertThat(accessor.getTime(customId).getTime(), is(41_696_789L));
+      assertThat(accessor.getTimestamp(customId).getTime(), is(41_696_789L));
+
+      // A known ID with other rules: java.time would use the real UTC and drop the offset.
+      Calendar customRules = Calendar.getInstance(new SimpleTimeZone(3_600_000, "UTC"));
+      assertThat(accessor.getTime(customRules).getTime(), is(41_696_789L));
+
+      // The same zones as the JVM default, with no calendar.
+      final TimeZone defaultTz = TimeZone.getDefault();
+      try {
+        TimeZone.setDefault(new SimpleTimeZone(3_600_000, "MyCustomZone"));
+        assertThat(accessor.getTime(null).getTime(), is(41_696_789L));
+        assertThat(accessor.getTime(null).toString(), is("12:34:56.789"));
+        assertThat(accessor.getString(), is("12:34:56.789"));
+
+        TimeZone.setDefault(new SimpleTimeZone(3_600_000, "UTC"));
         assertThat(accessor.getTime(null).getTime(), is(41_696_789L));
         assertThat(accessor.getTime(null).toString(), is("12:34:56.789"));
       } finally {

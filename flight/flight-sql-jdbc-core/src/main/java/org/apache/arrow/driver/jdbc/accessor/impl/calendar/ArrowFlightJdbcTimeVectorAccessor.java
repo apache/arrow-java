@@ -23,10 +23,9 @@ import static org.apache.arrow.driver.jdbc.accessor.impl.calendar.ArrowFlightJdb
 import java.sql.SQLException;
 import java.sql.Time;
 import java.sql.Timestamp;
-import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.ZoneId;
 import java.util.Calendar;
+import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntSupplier;
 import org.apache.arrow.driver.jdbc.ArrowFlightJdbcTime;
@@ -154,8 +153,11 @@ public class ArrowFlightJdbcTimeVectorAccessor extends ArrowFlightJdbcAccessor {
       return null;
     }
 
-    ZoneId zone = calendar == null ? ZoneId.systemDefault() : calendar.getTimeZone().toZoneId();
-    long milliseconds = localTime.atDate(LocalDate.EPOCH).atZone(zone).toInstant().toEpochMilli();
+    // Use TimeZone.getOffset rather than java.time: a TimeZone may have no matching ZoneId, or
+    // rules that differ from the ZoneId with the same ID.
+    TimeZone timeZone = calendar == null ? TimeZone.getDefault() : calendar.getTimeZone();
+    long localMillis = TimeUnit.NANOSECONDS.toMillis(localTime.toNanoOfDay());
+    long milliseconds = localMillis - timeZone.getOffset(localMillis);
 
     return new ArrowFlightJdbcTime(milliseconds, localTime.getNano());
   }
