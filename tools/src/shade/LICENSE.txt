@@ -203,7 +203,7 @@
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains Netty 4.2.20.Final.
+This binary artifact contains Netty 4.2.22.Final.
 
 Copyright: Copyright 2014 The Netty Project
 Home page: https://netty.io/
@@ -250,7 +250,7 @@ License: https://www.apache.org/licenses/LICENSE-2.0
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains Luben Zstd 1.5.7-26.
+This binary artifact contains Luben Zstd 1.6.0-1.
 
 Copyright: Copyright (c) 2015-present, Luben Karavelov/ All rights reserved.
 Home page: https://github.com/luben/zstd-jni
@@ -332,7 +332,7 @@ License text:
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains lz4-java 1.14.0.
+This binary artifact contains lz4-java 1.15.0.
 
 Copyright: Copyright 2020 Adrien Grand and the lz4-java contributors.
 Home page: https://github.com/yawkat/lz4-java
@@ -340,7 +340,7 @@ License: https://www.apache.org/licenses/LICENSE-2.0
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains LZ4 1.11.0, in the native libraries of lz4-java.
+This binary artifact contains LZ4 1.11.1, in the native libraries of lz4-java.
 
 Copyright: Copyright (c) 2011-2020, Yann Collet
 Home page: https://github.com/lz4/lz4
@@ -411,7 +411,7 @@ License text:
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains Zstandard 1.5.7, in the native libraries of zstd-jni.
+This binary artifact contains Zstandard 1.6.0, in the native libraries of zstd-jni.
 
 Copyright: Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
 Home page: https://github.com/facebook/zstd
