@@ -777,9 +777,20 @@ public class MessageSerializer {
         // Avoid breaking change in signature of ByteBuffer.clear() in JDK9+
         ((java.nio.Buffer) buffer).clear();
         // ARROW-6313, if the first 4 bytes are continuation message, read the next 4 for the length
-        if (in.readFully(buffer) == 4) {
-          messageLength = MessageSerializer.bytesToInt(buffer.array());
+        int lengthBytesRead = in.readFully(buffer);
+        if (lengthBytesRead != 4) {
+          // A continuation token must be followed by a length prefix, so anything short of 4
+          // bytes here is a truncated stream rather than a clean end-of-stream.
+          throw new IOException(
+              "Unexpected end of stream trying to read message length, read "
+                  + lengthBytesRead
+                  + " of 4 bytes.");
         }
+        messageLength = MessageSerializer.bytesToInt(buffer.array());
+      }
+
+      if (messageLength < 0) {
+        throw new IOException("Invalid message length: " + messageLength);
       }
 
       // Length of 0 indicates end of stream
