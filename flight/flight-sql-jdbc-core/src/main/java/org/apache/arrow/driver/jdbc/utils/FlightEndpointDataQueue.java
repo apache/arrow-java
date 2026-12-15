@@ -115,6 +115,9 @@ public class FlightEndpointDataQueue implements AutoCloseable {
         }
         throw AvaticaConnection.HELPER.wrap(e.getMessage(), e);
       } catch (InterruptedException | CancellationException e) {
+        if (e instanceof InterruptedException) {
+          Thread.currentThread().interrupt();
+        }
         throw AvaticaConnection.HELPER.wrap(e.getMessage(), e);
       }
     }

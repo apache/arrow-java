@@ -55,6 +55,7 @@ public class ClientAuthWrapper {
         throw new RuntimeException("Unauthenticated");
       }
     } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
       throw new RuntimeException(e);
     } catch (ExecutionException e) {
       throw StatusUtils.fromThrowable(e.getCause());
@@ -108,6 +109,7 @@ public class ClientAuthWrapper {
               try {
                 completed.get();
               } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 throw new RuntimeException(e);
               } catch (ExecutionException e) {
                 if (e.getCause() instanceof StatusRuntimeException) {

@@ -45,6 +45,7 @@ public class AsyncPutListener implements FlightClient.PutListener {
     } catch (ExecutionException e) {
       throw StatusUtils.fromThrowable(e.getCause());
     } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
       throw StatusUtils.fromThrowable(e);
     }
   }
