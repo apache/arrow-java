@@ -16,6 +16,8 @@
  */
 package org.apache.arrow.driver.jdbc.converter.impl;
 
+import java.time.LocalTime;
+import java.util.concurrent.TimeUnit;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.arrow.vector.TimeMicroVector;
 import org.apache.arrow.vector.TimeMilliVector;
@@ -33,18 +35,23 @@ public class TimeAvaticaParameterConverter extends BaseAvaticaParameterConverter
 
   @Override
   public boolean bindParameter(FieldVector vector, TypedValue typedValue, int index) {
-    int value = (int) typedValue.toLocal();
+    // Avatica passes java.sql.Time as milliseconds of the day, and java.time.LocalTime as it is.
+    final Object value = typedValue.toLocal();
+    final long nanoOfDay =
+        value instanceof LocalTime
+            ? ((LocalTime) value).toNanoOfDay()
+            : TimeUnit.MILLISECONDS.toNanos((int) value);
     if (vector instanceof TimeMicroVector) {
-      ((TimeMicroVector) vector).setSafe(index, value);
+      ((TimeMicroVector) vector).setSafe(index, TimeUnit.NANOSECONDS.toMicros(nanoOfDay));
       return true;
     } else if (vector instanceof TimeMilliVector) {
-      ((TimeMilliVector) vector).setSafe(index, value);
+      ((TimeMilliVector) vector).setSafe(index, (int) TimeUnit.NANOSECONDS.toMillis(nanoOfDay));
       return true;
     } else if (vector instanceof TimeNanoVector) {
-      ((TimeNanoVector) vector).setSafe(index, value);
+      ((TimeNanoVector) vector).setSafe(index, nanoOfDay);
       return true;
     } else if (vector instanceof TimeSecVector) {
-      ((TimeSecVector) vector).setSafe(index, value);
+      ((TimeSecVector) vector).setSafe(index, (int) TimeUnit.NANOSECONDS.toSeconds(nanoOfDay));
       return true;
     }
     return false;
