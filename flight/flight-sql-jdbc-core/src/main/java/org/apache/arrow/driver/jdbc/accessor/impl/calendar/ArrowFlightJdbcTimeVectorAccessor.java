@@ -48,6 +48,7 @@ public class ArrowFlightJdbcTimeVectorAccessor extends ArrowFlightJdbcAccessor {
   private final Holder holder;
 
   private static final long NANOS_PER_DAY = TimeUnit.DAYS.toNanos(1);
+  private static final int NANOS_PER_MILLI = 1_000_000;
 
   /**
    * Instantiate an accessor for a {@link TimeNanoVector}.
@@ -153,13 +154,16 @@ public class ArrowFlightJdbcTimeVectorAccessor extends ArrowFlightJdbcAccessor {
       return null;
     }
 
+    return new ArrowFlightJdbcTime(
+        toEpochMillis(localTime, calendar), localTime.getNano() % NANOS_PER_MILLI);
+  }
+
+  private static long toEpochMillis(LocalTime localTime, Calendar calendar) {
     // Use TimeZone.getOffset rather than java.time: a TimeZone may have no matching ZoneId, or
     // rules that differ from the ZoneId with the same ID.
     TimeZone timeZone = calendar == null ? TimeZone.getDefault() : calendar.getTimeZone();
     long localMillis = TimeUnit.NANOSECONDS.toMillis(localTime.toNanoOfDay());
-    long milliseconds = localMillis - timeZone.getOffset(localMillis);
-
-    return new ArrowFlightJdbcTime(milliseconds, localTime.getNano());
+    return localMillis - timeZone.getOffset(localMillis);
   }
 
   private LocalTime getLocalTime() {
@@ -180,12 +184,14 @@ public class ArrowFlightJdbcTimeVectorAccessor extends ArrowFlightJdbcAccessor {
 
   @Override
   public Timestamp getTimestamp(Calendar calendar) {
-    Time time = getTime(calendar);
-    if (time == null) {
+    LocalTime localTime = getLocalTime();
+    if (localTime == null) {
       return null;
     }
-    Timestamp timestamp = new Timestamp(time.getTime());
-    timestamp.setNanos(time.toLocalTime().getNano());
+    Timestamp timestamp = new Timestamp(toEpochMillis(localTime, calendar));
+    // The fraction of a Timestamp is the one of its epoch value, which already holds the
+    // milliseconds: only the part below the millisecond is added.
+    timestamp.setNanos(timestamp.getNanos() + localTime.getNano() % NANOS_PER_MILLI);
     return timestamp;
   }
 

@@ -342,6 +342,49 @@ public class ArrowFlightJdbcTimeVectorAccessorTest {
   }
 
   @Test
+  public void testGetTimeInTimeZoneWithSubSecondOffset() throws Exception {
+    // 12:34:56.123456789 = 45_296_123 ms of the day, plus 456_789 ns
+    final LocalTime value = LocalTime.parse("12:34:56.123456789");
+    try (TimeNanoVector nanoVector =
+        new TimeNanoVector("", rootAllocatorTestExtension.getRootAllocator())) {
+      nanoVector.setSafe(0, value.toNanoOfDay());
+      nanoVector.setValueCount(1);
+      this.vector = nanoVector;
+      ArrowFlightJdbcTimeVectorAccessor accessor = accessorSupplier.supply(vector, () -> 0);
+
+      final TimeZone defaultTz = TimeZone.getDefault();
+      try {
+        for (int offset : new int[] {3_600_500, -3_600_500}) {
+          // The offset is not a whole number of seconds, so the milliseconds of the epoch value
+          // (.623) differ from those of the wall-clock time (.123).
+          final TimeZone zone = new SimpleTimeZone(offset, "SubSecondOffset");
+          final long expectedMillis = 45_296_123L - offset;
+          final int expectedNanos =
+              (int) Math.floorMod(expectedMillis, 1000L) * 1_000_000 + 456_789;
+
+          TimeZone.setDefault(defaultTz);
+          final Calendar calendar = Calendar.getInstance(zone);
+          assertThat(accessor.getTime(calendar).getTime(), is(expectedMillis));
+          assertThat(accessor.getTimestamp(calendar).getTime(), is(expectedMillis));
+          assertThat(accessor.getTimestamp(calendar).getNanos(), is(expectedNanos));
+
+          TimeZone.setDefault(zone);
+          assertThat(accessor.getString(), is("12:34:56.123456789"));
+          assertThat(accessor.getObject(LocalTime.class), is(value));
+          final Time time = accessor.getTime(null);
+          assertThat(time.getTime(), is(expectedMillis));
+          assertThat(time.toString(), is("12:34:56.123456789"));
+          assertThat(time.toLocalTime(), is(value));
+          assertThat(accessor.getTimestamp(null).getTime(), is(expectedMillis));
+          assertThat(accessor.getTimestamp(null).getNanos(), is(expectedNanos));
+        }
+      } finally {
+        TimeZone.setDefault(defaultTz);
+      }
+    }
+  }
+
+  @Test
   public void testShouldKeepMicrosecondsInAnyDefaultTimeZone() throws Exception {
     try (TimeMicroVector microVector =
         new TimeMicroVector("", rootAllocatorTestExtension.getRootAllocator())) {

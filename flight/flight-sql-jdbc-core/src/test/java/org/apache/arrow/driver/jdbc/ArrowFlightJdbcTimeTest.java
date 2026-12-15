@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.LocalTime;
 import java.util.Locale;
+import java.util.SimpleTimeZone;
+import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
@@ -105,28 +107,46 @@ public class ArrowFlightJdbcTimeTest {
   @Test
   public void testMillisAndNanosConstructor() {
     long millis = new ArrowFlightJdbcTime(LocalTime.of(hour, minute, second)).getTime() + 123;
-    ArrowFlightJdbcTime time = new ArrowFlightJdbcTime(millis, 123_456_789);
+    ArrowFlightJdbcTime time = new ArrowFlightJdbcTime(millis, 456_789);
     assertThat(time.getTime(), is(millis));
     assertThat(time.toString(), is("05:06:07.123456789"));
     assertThat(new ArrowFlightJdbcTime(millis).toString(), is("05:06:07.123"));
     assertThrows(IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(millis, -1));
-    assertThrows(
-        IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(millis, 1_000_000_000));
+    assertThrows(IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(millis, 1_000_000));
   }
 
   @Test
-  public void testMillisAndNanosMustAgree() {
-    long millis = new ArrowFlightJdbcTime(LocalTime.of(hour, minute, second)).getTime() + 500;
-    // .500 in the milliseconds, but .123456789 in the nanos
-    assertThrows(
-        IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(millis, 123_456_789));
-    assertThrows(IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(millis, 0));
-
+  public void testFractionBeforeTheEpoch() {
     // before the epoch, the millisecond part is still counted from the start of the second
-    ArrowFlightJdbcTime beforeEpoch = new ArrowFlightJdbcTime(-1L, 999_000_001);
+    ArrowFlightJdbcTime beforeEpoch = new ArrowFlightJdbcTime(-1L, 1);
     assertThat(beforeEpoch.getTime(), is(-1L));
     assertThat(beforeEpoch.toLocalTime().getNano(), is(999_000_001));
-    assertThrows(IllegalArgumentException.class, () -> new ArrowFlightJdbcTime(-1L, 1_000_000));
+  }
+
+  @Test
+  public void testFractionInDefaultTimeZoneWithSubSecondOffset() {
+    final TimeZone defaultTz = TimeZone.getDefault();
+    try {
+      // The offset is not a whole number of seconds, so the milliseconds of the epoch value (.623)
+      // differ from those of the wall-clock time (.123).
+      TimeZone.setDefault(new SimpleTimeZone(3_600_500, "SubSecondOffset"));
+      LocalTime localTime = LocalTime.of(hour, minute, second, 123_456_789);
+      ArrowFlightJdbcTime time = new ArrowFlightJdbcTime(localTime);
+      assertThat(Math.floorMod(time.getTime(), 1000L), is(623L));
+      assertThat(time.toString(), is("05:06:07.123456789"));
+      assertThat(time.toLocalTime(), is(localTime));
+    } finally {
+      TimeZone.setDefault(defaultTz);
+    }
+  }
+
+  @Test
+  public void testSetTimeClearsFractionOfMillisecond() {
+    ArrowFlightJdbcTime time =
+        new ArrowFlightJdbcTime(LocalTime.of(hour, minute, second, 123_456_789));
+    time.setTime(time.getTime() + 500);
+    assertThat(time.toString(), is("05:06:07.623"));
+    assertThat(time.toLocalTime(), is(LocalTime.of(hour, minute, second, 623_000_000)));
   }
 
   @Test
