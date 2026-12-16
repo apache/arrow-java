@@ -221,6 +221,12 @@ public class FlightServer implements AutoCloseable {
 
     /** Create the server for this builder. */
     public FlightServer build() {
+      if (mTlsCACert != null && certChain == null) {
+        closeMTlsCACert();
+        throw new IllegalArgumentException(
+            "Must provide a certificate and key to verify clients via mTLS");
+      }
+
       // Add the auth middleware if applicable.
       if (headerAuthenticator != CallHeaderAuthenticator.NO_OP) {
         this.middleware(

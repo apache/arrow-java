@@ -235,6 +235,15 @@ public class NettyClientBuilder {
         builder.overrideAuthority(this.overrideHostname);
       }
     } else {
+      if (this.trustedCertificates != null
+          || this.clientCertificate != null
+          || this.clientKey != null) {
+        throw new IllegalArgumentException(
+            "FlightClient has been configured with certificate options, "
+                + "but transport security is not enabled: call useTls() or use a "
+                + LocationSchemes.GRPC_TLS
+                + " location.");
+      }
       builder.usePlaintext();
     }
 
