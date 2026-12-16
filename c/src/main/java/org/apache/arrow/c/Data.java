@@ -275,7 +275,8 @@ public final class Data {
       CDataDictionaryProvider provider,
       boolean closeImportedStructs) {
     try {
-      SchemaImporter importer = new SchemaImporter(allocator);
+      SchemaImporter importer =
+          new SchemaImporter(allocator, provider == null ? 0 : provider.nextDictionaryId());
       return importer.importField(schema, provider);
     } finally {
       schema.release();
