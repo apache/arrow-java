@@ -162,8 +162,9 @@ public final class ClientAuthenticationUtils {
 
     List<KeyStore> keyStoreList = new ArrayList<>();
     if (isWindows()) {
+      // Windows-ROOT is the certification authority store and already covers the machine-wide
+      // roots. Windows-MY is the user's personal store, which is not a trust store.
       keyStoreList.add(getKeyStoreInstance("Windows-ROOT"));
-      keyStoreList.add(getKeyStoreInstance("Windows-MY"));
     } else if (isMac()) {
       keyStoreList.add(getKeyStoreInstance("KeychainStore"));
       keyStoreList.add(getDefaultKeyStoreInstance(password));

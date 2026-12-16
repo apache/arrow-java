@@ -179,15 +179,14 @@ public class ClientAuthenticationUtilsTest {
           .when(() -> ClientAuthenticationUtils.getKeyStoreInstance("Windows-ROOT"))
           .thenReturn(keyStoreMock);
       keyStoreMockedStatic
-          .when(() -> ClientAuthenticationUtils.getKeyStoreInstance("Windows-MY"))
-          .thenReturn(keyStoreMock);
-      keyStoreMockedStatic
           .when(() -> ClientAuthenticationUtils.getCertificatesInputStream(Mockito.any()))
           .thenReturn(mock);
 
       InputStream inputStream =
           ClientAuthenticationUtils.getCertificateInputStreamFromSystem("test");
       assertEquals(inputStream, mock);
+      // The personal store is not a source of trust anchors.
+      keyStoreMockedStatic.verify(() -> KeyStore.getInstance("Windows-MY"), Mockito.never());
     }
   }
 
