@@ -23,8 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.stream.IntStream;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.vector.BaseFixedWidthVector;
 import org.apache.arrow.vector.BigIntVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -250,6 +252,50 @@ public class TestFixedWidthOutOfPlaceVectorSorter extends TestOutOfPlaceVectorSo
       assertEquals(1L << 35L, sortedVec.get(9));
 
       sortedVec.close();
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("getParameter")
+  public void testSortFloat2(boolean generalSorter) {
+    try (Float2Vector vec = new Float2Vector("", allocator)) {
+      ValueVectorDataPopulator.setVector(
+          vec,
+          10f,
+          -8f,
+          null,
+          10f,
+          0.0f,
+          Float.POSITIVE_INFINITY,
+          null,
+          Float.NEGATIVE_INFINITY,
+          Float.NaN,
+          -0.0f);
+
+      OutOfPlaceVectorSorter<Float2Vector> sorter = getSorter(generalSorter);
+      VectorValueComparator<Float2Vector> comparator =
+          DefaultVectorComparators.createDefaultComparator(vec);
+
+      try (Float2Vector sortedVec =
+          (Float2Vector) vec.getField().getFieldType().createNewSingleVector("", allocator, null)) {
+        sortedVec.allocateNew(vec.getValueCount());
+        sortedVec.setValueCount(vec.getValueCount());
+
+        sorter.sortOutOfPlace(vec, sortedVec, comparator);
+
+        assertEquals(vec.getValueCount(), sortedVec.getValueCount());
+
+        assertTrue(sortedVec.isNull(0));
+        assertTrue(sortedVec.isNull(1));
+        assertEquals(Float16.toFloat16(Float.NEGATIVE_INFINITY), sortedVec.get(2));
+        assertEquals(Float16.toFloat16(-8f), sortedVec.get(3));
+        assertEquals(Float16.toFloat16(-0.0f), sortedVec.get(4));
+        assertEquals(Float16.toFloat16(0.0f), sortedVec.get(5));
+        assertEquals(Float16.toFloat16(10f), sortedVec.get(6));
+        assertEquals(Float16.toFloat16(10f), sortedVec.get(7));
+        assertEquals(Float16.toFloat16(Float.POSITIVE_INFINITY), sortedVec.get(8));
+        assertEquals(Float16.NaN, sortedVec.get(9));
+      }
     }
   }
 

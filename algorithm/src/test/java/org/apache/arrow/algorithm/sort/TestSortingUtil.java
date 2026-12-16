@@ -21,10 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.lang.reflect.Array;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Random;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.vector.BigIntVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -64,6 +67,25 @@ public class TestSortingUtil {
           (vector, array) -> ValueVectorDataPopulator.setVector(vector, array),
           Long.class);
 
+  static final DataGenerator<Float2Vector, Short> FLOAT2_GENERATOR =
+      new DataGenerator<>(
+          () ->
+              Float16.toFloat16(
+                  (random.nextBoolean() ? 1.0f : -1.0f)
+                      * RandomDataGenerator.FLOAT_GENERATOR.get()
+                      * 1000.0f),
+          (vector, array) -> {
+            vector.allocateNew(array.length);
+            for (int i = 0; i < array.length; i++) {
+              if (array[i] != null) {
+                vector.set(i, array[i]);
+              }
+            }
+            vector.setValueCount(array.length);
+          },
+          Short.class,
+          Float16::compare);
+
   static final DataGenerator<Float4Vector, Float> FLOAT_GENERATOR =
       new DataGenerator<>(
           RandomDataGenerator.FLOAT_GENERATOR,
@@ -97,6 +119,11 @@ public class TestSortingUtil {
 
   /** Sort an array with null values come first. */
   public static <U extends Comparable<U>> void sortArray(U[] array) {
+    sortArray(array, Comparator.naturalOrder());
+  }
+
+  /** Sort an array with null values come first using the given comparator. */
+  public static <U> void sortArray(U[] array, Comparator<U> comparator) {
     Arrays.sort(
         array,
         (a, b) -> {
@@ -112,7 +139,7 @@ public class TestSortingUtil {
               return 1;
             }
           }
-          return a.compareTo(b);
+          return comparator.compare(a, b);
         });
   }
 
@@ -145,10 +172,21 @@ public class TestSortingUtil {
 
     final Class<U> clazz;
 
+    final Comparator<U> comparator;
+
     DataGenerator(Supplier<U> dataGenerator, BiConsumer<V, U[]> vectorPopulator, Class<U> clazz) {
+      this(dataGenerator, vectorPopulator, clazz, Comparator.naturalOrder());
+    }
+
+    DataGenerator(
+        Supplier<U> dataGenerator,
+        BiConsumer<V, U[]> vectorPopulator,
+        Class<U> clazz,
+        Comparator<U> comparator) {
       this.dataGenerator = dataGenerator;
       this.vectorPopulator = vectorPopulator;
       this.clazz = clazz;
+      this.comparator = comparator;
     }
 
     /**

@@ -24,6 +24,7 @@ import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.BaseFixedWidthVector;
 import org.apache.arrow.vector.BigIntVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -77,7 +78,7 @@ public class TestFixedWidthSorting<V extends BaseFixedWidthVector, U extends Com
       TestSortingUtil.DataGenerator<V, U> dataGenerator) {
     try (V vector = vectorGenerator.apply(allocator)) {
       U[] array = dataGenerator.populate(vector, length, nullFraction);
-      TestSortingUtil.sortArray(array);
+      TestSortingUtil.sortArray(array, dataGenerator.comparator);
 
       FixedWidthInPlaceVectorSorter sorter = new FixedWidthInPlaceVectorSorter();
       VectorValueComparator<V> comparator =
@@ -96,7 +97,7 @@ public class TestFixedWidthSorting<V extends BaseFixedWidthVector, U extends Com
       TestSortingUtil.DataGenerator<V, U> dataGenerator) {
     try (V vector = vectorGenerator.apply(allocator)) {
       U[] array = dataGenerator.populate(vector, length, nullFraction);
-      TestSortingUtil.sortArray(array);
+      TestSortingUtil.sortArray(array, dataGenerator.comparator);
 
       // sort the vector
       FixedWidthOutOfPlaceVectorSorter sorter = new FixedWidthOutOfPlaceVectorSorter();
@@ -160,6 +161,16 @@ public class TestFixedWidthSorting<V extends BaseFixedWidthVector, U extends Com
                   (Function<BufferAllocator, BigIntVector>)
                       allocator -> new BigIntVector("vector", allocator),
                   TestSortingUtil.LONG_GENERATOR));
+
+          params.add(
+              Arguments.of(
+                  inPlace,
+                  length,
+                  nullFrac,
+                  "Float2Vector",
+                  (Function<BufferAllocator, Float2Vector>)
+                      allocator -> new Float2Vector("vector", allocator),
+                  TestSortingUtil.FLOAT2_GENERATOR));
 
           params.add(
               Arguments.of(

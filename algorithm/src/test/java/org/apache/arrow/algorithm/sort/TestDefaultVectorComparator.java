@@ -19,6 +19,7 @@ package org.apache.arrow.algorithm.sort;
 import static org.apache.arrow.vector.complex.BaseRepeatedValueVector.OFFSET_WIDTH;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.apache.arrow.memory.BufferAllocator;
@@ -31,6 +32,7 @@ import org.apache.arrow.vector.Decimal256Vector;
 import org.apache.arrow.vector.DecimalVector;
 import org.apache.arrow.vector.DurationVector;
 import org.apache.arrow.vector.FixedSizeBinaryVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -353,6 +355,79 @@ public class TestDefaultVectorComparator {
       assertTrue(comparator.compare(4, 8) < 0);
       assertTrue(comparator.compare(5, 9) < 0);
       assertTrue(comparator.compare(2, 9) > 0);
+    }
+  }
+
+  @Test
+  public void testCompareFloat2() {
+    try (Float2Vector vec = new Float2Vector("", allocator)) {
+      ValueVectorDataPopulator.setVector(
+          vec,
+          -1.1f,
+          -0.0f,
+          0.0f,
+          1.0f,
+          null,
+          1.0f,
+          2.0f,
+          Float.NaN,
+          Float.NaN,
+          Float.POSITIVE_INFINITY,
+          Float.NEGATIVE_INFINITY,
+          null,
+          null,
+          null,
+          null,
+          null);
+      vec.set(11, (short) 0x7c01); // non-canonical positive NaN
+      vec.set(12, (short) 0xfe00); // negative NaN
+      vec.set(13, (short) 0x8001); // largest negative subnormal
+      vec.set(14, (short) 0x0001); // smallest positive subnormal
+
+      VectorValueComparator<Float2Vector> comparator =
+          DefaultVectorComparators.createDefaultComparator(vec);
+      assertEquals(DefaultVectorComparators.Float2Comparator.class, comparator.getClass());
+      assertEquals(Float2Vector.TYPE_WIDTH, comparator.getValueWidth());
+      comparator.attachVector(vec);
+
+      assertTrue(comparator.compare(10, 0) < 0);
+      assertTrue(comparator.compare(0, 13) < 0);
+      assertTrue(comparator.compare(13, 1) < 0);
+      assertTrue(comparator.compare(1, 2) < 0);
+      assertTrue(comparator.compare(2, 1) > 0);
+      assertTrue(comparator.compare(2, 14) < 0);
+      assertTrue(comparator.compare(14, 3) < 0);
+      assertTrue(comparator.compare(3, 6) < 0);
+      assertTrue(comparator.compare(6, 9) < 0);
+
+      assertEquals(0, comparator.compare(6, 6));
+      assertEquals(0, comparator.compare(3, 5));
+      assertEquals(0, comparator.compare(9, 9));
+      assertEquals(0, comparator.compare(10, 10));
+      assertEquals(0, comparator.compare(4, 15));
+
+      assertTrue(comparator.compare(4, 10) < 0);
+      assertTrue(comparator.compare(4, 3) < 0);
+      assertTrue(comparator.compare(9, 4) > 0);
+
+      assertEquals(0, comparator.compare(7, 8));
+      assertEquals(0, comparator.compare(8, 7));
+      assertEquals(0, comparator.compare(7, 7));
+      assertEquals(0, comparator.compare(7, 11));
+      assertEquals(0, comparator.compare(7, 12));
+      assertEquals(0, comparator.compare(11, 12));
+      assertTrue(comparator.compare(7, 0) > 0);
+      assertTrue(comparator.compare(7, 9) > 0);
+      assertTrue(comparator.compare(12, 9) > 0);
+      assertTrue(comparator.compare(9, 12) < 0);
+      assertTrue(comparator.compare(7, 4) > 0);
+
+      VectorValueComparator<Float2Vector> copy = comparator.createNew();
+      assertNotSame(comparator, copy);
+      assertEquals(DefaultVectorComparators.Float2Comparator.class, copy.getClass());
+      copy.attachVector(vec);
+      assertEquals(comparator.compare(0, 3), copy.compare(0, 3));
+      assertEquals(comparator.compare(7, 9), copy.compare(7, 9));
     }
   }
 
