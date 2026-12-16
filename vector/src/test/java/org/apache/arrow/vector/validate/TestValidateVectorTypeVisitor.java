@@ -26,6 +26,7 @@ import org.apache.arrow.vector.BitVector;
 import org.apache.arrow.vector.DateDayVector;
 import org.apache.arrow.vector.DateMilliVector;
 import org.apache.arrow.vector.Decimal256Vector;
+import org.apache.arrow.vector.Decimal32Vector;
 import org.apache.arrow.vector.DecimalVector;
 import org.apache.arrow.vector.DurationVector;
 import org.apache.arrow.vector.FixedSizeBinaryVector;
@@ -271,6 +272,7 @@ public class TestValidateVectorTypeVisitor {
 
   @Test
   public void testDecimalVector() {
+    testPositiveCase(() -> new Decimal32Vector("dec", allocator, 9, 2));
     testPositiveCase(
         () ->
             new DecimalVector(
@@ -295,6 +297,7 @@ public class TestValidateVectorTypeVisitor {
                 "dec",
                 FieldType.nullable(ArrowType.Decimal.createDecimal(76, 10, 256)),
                 allocator));
+    testNegativeCase(() -> new Decimal32Vector("dec", allocator, 10, 2));
     testNegativeCase(
         () ->
             new DecimalVector(
@@ -321,6 +324,10 @@ public class TestValidateVectorTypeVisitor {
         () ->
             new Decimal256Vector(
                 "dec", FieldType.nullable(ArrowType.Decimal.createDecimal(30, 10, 64)), allocator));
+    testNegativeCase(
+        () ->
+            new DecimalVector(
+                "dec", FieldType.nullable(ArrowType.Decimal.createDecimal(9, 2, 32)), allocator));
     testNegativeCase(
         () ->
             new Decimal256Vector(
