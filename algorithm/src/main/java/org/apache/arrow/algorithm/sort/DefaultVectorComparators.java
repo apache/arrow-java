@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import org.apache.arrow.memory.util.ArrowBufPointer;
 import org.apache.arrow.memory.util.ByteFunctionHelpers;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.vector.BaseFixedWidthVector;
 import org.apache.arrow.vector.BigIntVector;
 import org.apache.arrow.vector.BitVector;
@@ -31,6 +32,7 @@ import org.apache.arrow.vector.Decimal256Vector;
 import org.apache.arrow.vector.DecimalVector;
 import org.apache.arrow.vector.DurationVector;
 import org.apache.arrow.vector.FixedSizeBinaryVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -74,6 +76,8 @@ public class DefaultVectorComparators {
         return (VectorValueComparator<T>) new IntComparator();
       } else if (vector instanceof BigIntVector) {
         return (VectorValueComparator<T>) new LongComparator();
+      } else if (vector instanceof Float2Vector) {
+        return (VectorValueComparator<T>) new Float2Comparator();
       } else if (vector instanceof Float4Vector) {
         return (VectorValueComparator<T>) new Float4Comparator();
       } else if (vector instanceof Float8Vector) {
@@ -317,6 +321,30 @@ public class DefaultVectorComparators {
     @Override
     public VectorValueComparator<UInt8Vector> createNew() {
       return new UInt8Comparator();
+    }
+  }
+
+  /**
+   * Default comparator for half-precision float type. The comparison is based on values, with null
+   * comes first.
+   */
+  public static class Float2Comparator extends VectorValueComparator<Float2Vector> {
+
+    public Float2Comparator() {
+      super(Float2Vector.TYPE_WIDTH);
+    }
+
+    @Override
+    public int compareNotNull(int index1, int index2) {
+      short value1 = vector1.get(index1);
+      short value2 = vector2.get(index2);
+
+      return Float16.compare(value1, value2);
+    }
+
+    @Override
+    public VectorValueComparator<Float2Vector> createNew() {
+      return new Float2Comparator();
     }
   }
 
