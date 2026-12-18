@@ -225,7 +225,7 @@ License: https://www.apache.org/licenses/LICENSE-2.0
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains Netty 4.2.20.Final.
+This binary artifact contains Netty 4.2.22.Final.
 
 Copyright: Copyright 2014 The Netty Project
 Home page: https://netty.io/
@@ -233,7 +233,7 @@ License: https://www.apache.org/licenses/LICENSE-2.0
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains gRPC 1.85.1.
+This binary artifact contains gRPC 1.86.0.
 
 Copyright: Copyright 2014 The gRPC Authors
 Home page: https://grpc.io/
@@ -241,11 +241,11 @@ License: https://www.apache.org/licenses/LICENSE-2.0
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains Animal Sniffer Annotations 1.27.
+This binary artifact contains Animal Sniffer Annotations 1.28.
 
 Copyright: Copyright (c) 2009 codehaus.org.
 Home page: https://www.mojohaus.org/animal-sniffer/animal-sniffer-annotations/
-License: MIT (https://github.com/mojohaus/animal-sniffer/blob/animal-sniffer-1.27/LICENSE)
+License: MIT (https://github.com/mojohaus/animal-sniffer/blob/1.28/LICENSE)
 License text:
 
 | The MIT License
@@ -280,7 +280,7 @@ License: https://www.apache.org/licenses/LICENSE-2.0
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains Gson 2.14.0.
+This binary artifact contains Gson 2.15.0.
 
 Copyright: Copyright 2008 Google Inc.
 Home page: https://github.com/google/gson
@@ -295,11 +295,11 @@ License: https://www.apache.org/licenses/LICENSE-2.0
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains Google Protobuf 4.36.2 (protobuf-java and protobuf-java-util).
+This binary artifact contains Google Protobuf 4.37.0 (protobuf-java and protobuf-java-util).
 
 Copyright: Copyright 2008 Google Inc.  All rights reserved.
 Home page: https://protobuf.dev/
-License: https://github.com/protocolbuffers/protobuf/blob/v36.2/LICENSE (BSD)
+License: https://github.com/protocolbuffers/protobuf/blob/v37.0/LICENSE (BSD)
 License text:
 
 | Copyright 2008 Google Inc.  All rights reserved.
@@ -1179,7 +1179,7 @@ License: https://www.apache.org/licenses/LICENSE-2.0
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains Netty tcnative 2.0.85.Final (netty-tcnative-boringssl-static),
+This binary artifact contains Netty tcnative 2.0.86.Final (netty-tcnative-boringssl-static),
 including its native libraries and a forked and modified version of Apache Tomcat Native.
 
 Copyright: Copyright 2016 The Netty Project
@@ -1195,7 +1195,7 @@ License: https://www.apache.org/licenses/LICENSE-2.0
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains a modified version of 'HPACK' by Cory Benfield, in Netty 4.2.20.Final.
+This binary artifact contains a modified version of 'HPACK' by Cory Benfield, in Netty 4.2.22.Final.
 
 Copyright: Copyright (c) 2014 Cory Benfield
 Home page: https://github.com/python-hyper/hpack/
@@ -1226,7 +1226,7 @@ License text:
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains a modified version of 'HPACK' by Tatsuhiro Tsujikawa, in Netty 4.2.20.Final.
+This binary artifact contains a modified version of 'HPACK' by Tatsuhiro Tsujikawa, in Netty 4.2.22.Final.
 
 Copyright: Copyright (c) 2012, 2014, 2015, 2016 Tatsuhiro Tsujikawa
 Home page: https://github.com/nghttp2/nghttp2/
@@ -1259,7 +1259,7 @@ License text:
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains a modified portion of 'Webbit', in Netty 4.2.20.Final.
+This binary artifact contains a modified portion of 'Webbit', in Netty 4.2.22.Final.
 
 Copyright: Copyright (c) 2011, Joe Walnes, Aslak Hellesøy and contributors
 Home page: https://github.com/joewalnes/webbit
@@ -1306,7 +1306,7 @@ License text:
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains a modified portion of 'jbzip2', in Netty 4.2.20.Final.
+This binary artifact contains a modified portion of 'jbzip2', in Netty 4.2.22.Final.
 
 Copyright: Copyright (c) 2010-2011 Matthew J. Francis and Contributors of the jbzip2 Project
 Home page: https://code.google.com/p/jbzip2/
@@ -1335,7 +1335,7 @@ License text:
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains a modified portion of 'libdivsufsort', in Netty 4.2.20.Final.
+This binary artifact contains a modified portion of 'libdivsufsort', in Netty 4.2.22.Final.
 
 Copyright: Copyright (c) 2003-2008 Yuta Mori
 Home page: https://github.com/y-256/libdivsufsort
@@ -1367,7 +1367,7 @@ License text:
 
 --------------------------------------------------------------------------------
 
-This binary artifact contains a modified portion of 'jfastlz', in Netty 4.2.20.Final.
+This binary artifact contains a modified portion of 'jfastlz', in Netty 4.2.22.Final.
 
 Copyright: Copyright (c) 2009 William Kinney
 Home page: https://code.google.com/p/jfastlz/
