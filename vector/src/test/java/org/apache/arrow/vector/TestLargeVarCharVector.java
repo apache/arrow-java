@@ -636,6 +636,24 @@ public class TestLargeVarCharVector {
   }
 
   @Test
+  public void testFillHolesBounds() {
+    try (final LargeVarCharVector vector = new LargeVarCharVector("myvector", allocator)) {
+      /* no offset buffer yet, so nothing may be read */
+      vector.setValueCount(0);
+      vector.allocateNew(1024 * 10, 1024);
+      vector.setSafe(0, STR1);
+      final int capacity = vector.getValueCapacity();
+
+      assertThrows(IndexOutOfBoundsException.class, () -> vector.set(capacity + 1, STR2));
+      assertEquals(0, vector.getLastSet());
+
+      /* fills up to the last slot of the offset buffer */
+      vector.setValueCount(capacity);
+      assertEquals(STR1.length, vector.getStartOffset(capacity));
+    }
+  }
+
+  @Test
   public void testGetBufferAddress1() {
     try (final LargeVarCharVector vector = new LargeVarCharVector("myvector", allocator)) {
 

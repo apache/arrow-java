@@ -28,6 +28,7 @@ import org.apache.arrow.memory.OutOfMemoryException;
 import org.apache.arrow.memory.util.ArrowBufPointer;
 import org.apache.arrow.memory.util.ByteFunctionHelpers;
 import org.apache.arrow.memory.util.CommonUtil;
+import org.apache.arrow.memory.util.MemoryUtil;
 import org.apache.arrow.memory.util.hash.ArrowBufHasher;
 import org.apache.arrow.util.Preconditions;
 import org.apache.arrow.vector.compare.VectorVisitor;
@@ -1256,8 +1257,16 @@ public abstract class BaseVariableWidthVector extends BaseValueVector
   *----------------------------------------------------------------*/
 
   protected final void fillHoles(int index) {
-    for (int i = lastSet + 1; i < index; i++) {
-      setBytes(i, emptyByteArray, 0, emptyByteArray.length);
+    if (lastSet + 1 < index) {
+      final int startOffset = getStartOffset(lastSet + 1);
+      final long start = (long) (lastSet + 2) * OFFSET_WIDTH;
+      final long end = ((long) index + 1) * OFFSET_WIDTH;
+      // Check the whole range once: per-slot bounds checks dominate the cost of this loop.
+      offsetBuffer.checkBytes(start, end);
+      final long address = offsetBuffer.memoryAddress();
+      for (long i = start; i < end; i += OFFSET_WIDTH) {
+        MemoryUtil.putInt(address + i, startOffset);
+      }
     }
     lastSet = index - 1;
   }
