@@ -33,6 +33,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.apache.arrow.memory.ArrowBuf;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.util.Preconditions;
 import org.apache.arrow.vector.BaseLargeVariableWidthVector;
 import org.apache.arrow.vector.BaseVariableWidthVector;
@@ -47,6 +48,7 @@ import org.apache.arrow.vector.DecimalVector;
 import org.apache.arrow.vector.DurationVector;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.arrow.vector.FixedSizeBinaryVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -471,6 +473,10 @@ public class JsonFileWriter implements AutoCloseable {
           break;
         case UINT8:
           generator.writeString(UInt8Vector.getNoOverflow(buffer, index).toString());
+          break;
+        case FLOAT2:
+          generator.writeNumber(
+              Float16.toFloat(buffer.getShort((long) index * Float2Vector.TYPE_WIDTH)));
           break;
         case FLOAT4:
           generator.writeNumber(Float4Vector.get(buffer, index));
