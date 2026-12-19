@@ -97,7 +97,7 @@ class Accountant implements AutoCloseable {
    * @return the status and details of allocation at each allocator in the chain.
    */
   AllocationOutcome allocateBytes(long size) {
-    AllocationOutcome.Status status = allocateBytesInternal(size);
+    AllocationOutcome.Status status = allocate(size, null);
     if (status.isOk()) {
       return AllocationOutcome.SUCCESS_INSTANCE;
     } else {
@@ -105,23 +105,9 @@ class Accountant implements AutoCloseable {
       // Populating details only on failures avoids performance overhead in the common case (success
       // case).
       AllocationOutcomeDetails details = new AllocationOutcomeDetails();
-      status = allocateBytesInternal(size, details);
+      status = allocate(size, details);
       return new AllocationOutcome(status, details);
     }
-  }
-
-  private AllocationOutcome.Status allocateBytesInternal(
-      long size, @Nullable AllocationOutcomeDetails details) {
-    final AllocationOutcome.Status status =
-        allocate(size, true /*incomingUpdatePeek*/, false /*forceAllocation*/, details);
-    if (!status.isOk()) {
-      releaseBytes(size);
-    }
-    return status;
-  }
-
-  private AllocationOutcome.Status allocateBytesInternal(long size) {
-    return allocateBytesInternal(size, null /*details*/);
   }
 
   private void updatePeak() {
@@ -148,76 +134,73 @@ class Accountant implements AutoCloseable {
    * @return Whether the allocation fit within limits.
    */
   public boolean forceAllocate(long size) {
-    final AllocationOutcome.Status outcome = allocate(size, true, true, null);
-    return outcome.isOk();
-  }
-
-  /**
-   * Internal method for allocation. This takes a forced approach to allocation to ensure that we
-   * manage reservation boundary issues consistently. Allocation is always done through the entire
-   * tree. The two options that we influence are whether the allocation should be forced and whether
-   * or not the peak memory allocation should be updated. If at some point during allocation
-   * escalation we determine that the allocation is no longer possible, we will continue to do a
-   * complete and consistent allocation but we will stop updating the peak allocation. We do this
-   * because we know that we will be directly unwinding this allocation (and thus never actually
-   * making the allocation). If force allocation is passed, then we continue to update the peak
-   * limits since we now know that this allocation will occur despite our moving past one or more
-   * limits.
-   *
-   * @param size The size of the allocation.
-   * @param incomingUpdatePeak Whether we should update the local peak for this allocation.
-   * @param forceAllocation Whether we should force the allocation.
-   * @return The outcome of the allocation.
-   */
-  private AllocationOutcome.Status allocate(
-      final long size,
-      final boolean incomingUpdatePeak,
-      final boolean forceAllocation,
-      @Nullable AllocationOutcomeDetails details) {
     final long oldLocal = LOCALLY_HELD_MEMORY_UPDATER.getAndAdd(this, size);
     final long newLocal = oldLocal + size;
     // Borrowed from Math.addExact (but avoid exception here)
     // Overflow if result has opposite sign of both arguments
-    // No need to reset locallyHeldMemory on overflow; allocateBytesInternal will releaseBytes on
-    // failure
     final boolean overflow = ((oldLocal ^ newLocal) & (size ^ newLocal)) < 0;
     final long beyondReservation = newLocal - reservation;
     final boolean beyondLimit = overflow || newLocal > allocationLimit;
-    final boolean updatePeak = forceAllocation || (incomingUpdatePeak && !beyondLimit);
 
-    if (details != null) {
-      // Add details if required (used in exceptions and debugging).
-      boolean allocationFailed = true;
-      long allocatedLocal = 0;
-      if (!beyondLimit) {
-        allocatedLocal = size - Math.min(beyondReservation, size);
-        allocationFailed = false;
-      }
-      details.pushEntry(this, newLocal - size, size, allocatedLocal, allocationFailed);
-    }
-
-    AllocationOutcome.Status parentOutcome = AllocationOutcome.Status.SUCCESS;
+    boolean parentOk = true;
     if (beyondReservation > 0 && parent != null) {
-      // we need to get memory from our parent.
-      final long parentRequest = Math.min(beyondReservation, size);
-      parentOutcome = parent.allocate(parentRequest, updatePeak, forceAllocation, details);
+      parentOk = parent.forceAllocate(Math.min(beyondReservation, size));
     }
 
-    final AllocationOutcome.Status finalOutcome;
-    if (beyondLimit) {
-      finalOutcome = AllocationOutcome.Status.FAILED_LOCAL;
-    } else {
-      finalOutcome =
-          parentOutcome.isOk()
-              ? AllocationOutcome.Status.SUCCESS
-              : AllocationOutcome.Status.FAILED_PARENT;
-    }
+    updatePeak();
+    return !beyondLimit && parentOk;
+  }
 
-    if (updatePeak) {
-      updatePeak();
-    }
+  /**
+   * Internal method for non-forced allocation. Checks local limits and escalates to the parent
+   * before committing to local accounting via CAS so refused requests never inflate held memory for
+   * concurrent threads.
+   *
+   * @param size The size of the allocation.
+   * @return The outcome of the allocation.
+   */
+  private AllocationOutcome.Status allocate(
+      final long size, @Nullable AllocationOutcomeDetails details) {
+    while (true) {
+      final long oldLocal = locallyHeldMemory;
+      final long newLocal = oldLocal + size;
+      final boolean overflow = ((oldLocal ^ newLocal) & (size ^ newLocal)) < 0;
+      if (overflow || newLocal > allocationLimit) {
+        if (details != null) {
+          details.pushEntry(this, oldLocal, size, 0, true);
+        }
+        return AllocationOutcome.Status.FAILED_LOCAL;
+      }
 
-    return finalOutcome;
+      final long beyondReservation = newLocal - reservation;
+      final int detailsSize = details != null ? details.allocEntries.size() : 0;
+      if (details != null) {
+        details.pushEntry(this, oldLocal, size, size - Math.min(beyondReservation, size), false);
+      }
+
+      long parentRequest = 0;
+      if (beyondReservation > 0 && parent != null) {
+        parentRequest = Math.min(beyondReservation, size);
+        final AllocationOutcome.Status parentOutcome = parent.allocate(parentRequest, details);
+        if (!parentOutcome.isOk()) {
+          return AllocationOutcome.Status.FAILED_PARENT;
+        }
+      }
+
+      if (LOCALLY_HELD_MEMORY_UPDATER.compareAndSet(this, oldLocal, newLocal)) {
+        updatePeak();
+        return AllocationOutcome.Status.SUCCESS;
+      }
+
+      if (parentRequest > 0 && parent != null) {
+        parent.releaseBytes(parentRequest);
+      }
+      if (details != null) {
+        while (details.allocEntries.size() > detailsSize) {
+          details.allocEntries.removeLast();
+        }
+      }
+    }
   }
 
   public void releaseBytes(long size) {
