@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.grpc.ProxyDetector;
 import java.net.URI;
 import java.util.Optional;
 import org.apache.arrow.driver.jdbc.FlightServerTestExtension;
@@ -153,6 +154,17 @@ public class ArrowFlightSqlClientHandlerBuilderTest {
     assertNull(builder.flightClientCache);
     assertNull(builder.connectTimeout);
     assertNull(builder.driverVersion);
+    assertNull(builder.proxyDetector);
+  }
+
+  @Test
+  public void testProxyDetectorIsCopied() {
+    final ProxyDetector proxyDetector = targetServerAddress -> null;
+    final ArrowFlightSqlClientHandler.Builder rootBuilder =
+        new ArrowFlightSqlClientHandler.Builder().withProxyDetector(proxyDetector);
+
+    // The proxy applies to every location, so a copy must keep it.
+    assertSame(proxyDetector, new ArrowFlightSqlClientHandler.Builder(rootBuilder).proxyDetector);
   }
 
   @Test
