@@ -18,6 +18,7 @@ package org.apache.arrow.vector.validate;
 
 import static org.apache.arrow.vector.testing.ValueVectorDataPopulator.setVector;
 import static org.apache.arrow.vector.util.ValueVectorUtility.validate;
+import static org.apache.arrow.vector.util.ValueVectorUtility.validateFull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,7 +27,9 @@ import java.util.Arrays;
 import java.util.List;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.vector.BigIntVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.IntVector;
 import org.apache.arrow.vector.LargeVarCharVector;
 import org.apache.arrow.vector.VarCharVector;
@@ -74,6 +77,30 @@ public class TestValidateVector {
       validate(vector);
       setVector(vector, 1, 2, 3);
       validate(vector);
+
+      vector.getDataBuffer().capacity(0);
+      ValidateUtil.ValidateException e =
+          assertThrows(ValidateUtil.ValidateException.class, () -> validate(vector));
+      assertTrue(e.getMessage().contains("Not enough capacity for fixed width data buffer"));
+    }
+  }
+
+  @Test
+  public void testFloat2Vector() {
+    try (final Float2Vector vector = new Float2Vector("v", allocator)) {
+      validate(vector);
+      validateFull(vector);
+
+      vector.allocateNew(5);
+      vector.setWithPossibleTruncate(0, 1.5f);
+      vector.setNull(1);
+      vector.set(2, Float16.NaN);
+      vector.set(3, Float16.POSITIVE_INFINITY);
+      vector.set(4, (short) 0x0001);
+      vector.setValueCount(5);
+
+      validate(vector);
+      validateFull(vector);
 
       vector.getDataBuffer().capacity(0);
       ValidateUtil.ValidateException e =
