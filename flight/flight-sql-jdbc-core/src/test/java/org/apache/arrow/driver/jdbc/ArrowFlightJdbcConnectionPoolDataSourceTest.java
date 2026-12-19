@@ -249,6 +249,31 @@ public class ArrowFlightJdbcConnectionPoolDataSourceTest {
         connection2.unwrap(ArrowFlightConnection.class));
   }
 
+  // getPooledConnection(user, password) must apply the credentials it is handed even when this
+  // data source was not configured with a user and password of its own, otherwise the pool key is
+  // the same for every caller and one physical connection is shared between them.
+  @Test
+  public void testShouldApplyCredentialsAbsentFromDataSourceProperties() throws Exception {
+    final Properties properties = new Properties();
+    properties.put("host", "localhost");
+    properties.put("port", FLIGHT_SERVER_TEST_EXTENSION.getPort());
+    properties.put("useEncryption", false);
+
+    try (ArrowFlightJdbcConnectionPoolDataSource poolDataSource =
+        ArrowFlightJdbcConnectionPoolDataSource.createNewDataSource(properties)) {
+      final PooledConnection firstUser = poolDataSource.getPooledConnection("user1", "pass1");
+      try (Connection connection = firstUser.getConnection();
+          Statement statement = connection.createStatement();
+          ResultSet resultSet = statement.executeQuery(SELECT_QUERY)) {
+        assertTrue(resultSet.next());
+      }
+
+      final PooledConnection secondUser = poolDataSource.getPooledConnection("user2", "pass2");
+      assertNotSame(firstUser, secondUser);
+      secondUser.close();
+    }
+  }
+
   // JDBC ConnectionPoolDataSource inherits CommonDataSource login timeout; opening a new physical
   // connection must enforce it, cancel the login RPC, close transport, and throw
   // SQLTimeoutException (issue 1267).
