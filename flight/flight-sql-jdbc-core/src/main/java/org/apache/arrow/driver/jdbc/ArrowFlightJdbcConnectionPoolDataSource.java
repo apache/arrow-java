@@ -71,17 +71,19 @@ public class ArrowFlightJdbcConnectionPoolDataSource extends ArrowFlightJdbcData
         pool.computeIfAbsent(properties, s -> new ConcurrentLinkedQueue<>());
     ArrowFlightJdbcPooledConnection pooledConnection = objectPool.poll();
     if (pooledConnection == null) {
-      pooledConnection = createPooledConnection(new ArrowFlightConnectionConfigImpl(properties));
+      pooledConnection = createPooledConnection(properties);
     } else {
       pooledConnection.reset();
     }
     return pooledConnection;
   }
 
-  private ArrowFlightJdbcPooledConnection createPooledConnection(
-      final ArrowFlightConnectionConfigImpl config) throws SQLException {
+  private ArrowFlightJdbcPooledConnection createPooledConnection(final Properties poolKey)
+      throws SQLException {
+    final ArrowFlightConnectionConfigImpl config = new ArrowFlightConnectionConfigImpl(poolKey);
     ArrowFlightJdbcPooledConnection pooledConnection =
-        new ArrowFlightJdbcPooledConnection(getConnection(config.getUser(), config.getPassword()));
+        new ArrowFlightJdbcPooledConnection(
+            getConnection(config.getUser(), config.getPassword()), poolKey);
     pooledConnection.addConnectionEventListener(this);
     return pooledConnection;
   }
@@ -91,7 +93,7 @@ public class ArrowFlightJdbcConnectionPoolDataSource extends ArrowFlightJdbcData
     final ArrowFlightJdbcPooledConnection pooledConnection =
         (ArrowFlightJdbcPooledConnection) connectionEvent.getSource();
     Queue<ArrowFlightJdbcPooledConnection> connectionQueue =
-        pool.get(pooledConnection.getProperties());
+        pool.get(pooledConnection.getPoolKey());
     connectionQueue.add(pooledConnection);
   }
 

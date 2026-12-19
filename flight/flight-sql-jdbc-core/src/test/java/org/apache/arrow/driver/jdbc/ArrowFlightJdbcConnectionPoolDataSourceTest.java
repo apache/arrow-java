@@ -162,6 +162,35 @@ public class ArrowFlightJdbcConnectionPoolDataSourceTest {
         connection2.unwrap(ArrowFlightConnection.class));
   }
 
+  // The parameters of the data source URL are added to the properties of the physical connection,
+  // which then differ from the pool key (issue 1603).
+  @Test
+  public void testShouldReuseConnectionsOnPoolWhenUrlHasParameters() throws Exception {
+    final int port = FLIGHT_SERVER_TEST_EXTENSION.getPort();
+    final Properties properties = new Properties();
+    properties.put("host", "localhost");
+    properties.put("port", port);
+    properties.put("useEncryption", false);
+    properties.put("user", "user1");
+    properties.put("password", "pass1");
+    properties.put(
+        "url", "jdbc:arrow-flight-sql://localhost:" + port + "/?useEncryption=false&database=mydb");
+
+    try (ArrowFlightJdbcConnectionPoolDataSource poolDataSource =
+        ArrowFlightJdbcConnectionPoolDataSource.createNewDataSource(properties)) {
+      final PooledConnection pooledConnection = poolDataSource.getPooledConnection();
+      pooledConnection.getConnection().close();
+
+      final PooledConnection reusedPooledConnection = poolDataSource.getPooledConnection();
+      assertSame(pooledConnection, reusedPooledConnection);
+      try (Connection connection = reusedPooledConnection.getConnection();
+          Statement statement = connection.createStatement();
+          ResultSet resultSet = statement.executeQuery(SELECT_QUERY)) {
+        assertTrue(resultSet.next());
+      }
+    }
+  }
+
   @Test
   public void testShouldResetOpenStatementExecuteResultSetWhenReusingConnection() throws Exception {
     final PooledConnection pooledConnection = dataSource.getPooledConnection("user1", "pass1");

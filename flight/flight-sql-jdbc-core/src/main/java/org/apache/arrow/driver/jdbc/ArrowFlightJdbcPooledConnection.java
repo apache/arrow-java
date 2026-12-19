@@ -32,6 +32,7 @@ import org.apache.arrow.driver.jdbc.utils.ConnectionWrapper;
 public class ArrowFlightJdbcPooledConnection implements PooledConnection {
 
   private final ArrowFlightConnection connection;
+  private final Properties poolKey;
   private final Set<ConnectionEventListener> eventListeners;
   private final Set<StatementEventListener> statementEventListeners;
 
@@ -56,14 +57,23 @@ public class ArrowFlightJdbcPooledConnection implements PooledConnection {
     }
   }
 
-  ArrowFlightJdbcPooledConnection(ArrowFlightConnection connection) {
+  ArrowFlightJdbcPooledConnection(ArrowFlightConnection connection, Properties poolKey) {
     this.connection = connection;
+    this.poolKey = poolKey;
     this.eventListeners = Collections.synchronizedSet(new HashSet<>());
     this.statementEventListeners = Collections.synchronizedSet(new HashSet<>());
   }
 
   public Properties getProperties() {
     return connection.getClientInfo();
+  }
+
+  /**
+   * Gets the key of the pool queue this connection belongs to. It can differ from {@link
+   * #getProperties()}, which also includes the parameters of the connection URL.
+   */
+  Properties getPoolKey() {
+    return poolKey;
   }
 
   @Override
