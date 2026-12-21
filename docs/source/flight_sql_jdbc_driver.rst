@@ -233,11 +233,19 @@ proxy unless the token endpoint host matches ``nonProxyHosts``.
 
 .. note::
 
-   Proxy authentication is not supported for the requests sent to the
-   OAuth token endpoint: ``proxyUser`` and ``proxyPassword`` are only used
-   for the connection to the Flight SQL server, and the token requests are
-   sent through the proxy without credentials. The proxy must therefore
-   allow unauthenticated access to the token endpoint.
+   ``proxyUser`` and ``proxyPassword`` are only used for the connection to
+   the Flight SQL server. The requests sent to the OAuth token endpoint go
+   through the proxy without these credentials.
+
+   If the proxy requires authentication for the token endpoint, the
+   application can provide the credentials by registering a default
+   ``java.net.Authenticator`` with ``Authenticator.setDefault``, which
+   ``HttpURLConnection`` uses when the proxy answers with
+   ``407 Proxy Authentication Required``. When the token endpoint uses
+   ``https``, Basic authentication must also be enabled again for HTTPS
+   tunnels by starting the JVM with
+   ``-Djdk.http.auth.tunneling.disabledSchemes=""``. Both settings apply
+   to the whole JVM.
 
 .. list-table::
    :header-rows: 1
