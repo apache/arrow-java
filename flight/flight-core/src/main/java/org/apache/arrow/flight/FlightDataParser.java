@@ -240,7 +240,8 @@ final class FlightDataParser {
           break;
         }
         if (tag == 0) {
-          throw new IOException("Malformed FlightData frame: invalid tag 0 in group " + fieldNumber);
+          throw new IOException(
+              "Malformed FlightData frame: invalid tag 0 in group " + fieldNumber);
         }
         if (WireFormat.getTagWireType(tag) == WireFormat.WIRETYPE_END_GROUP) {
           if (WireFormat.getTagFieldNumber(tag) != fieldNumber) {
