@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.arrow.vector.dictionary.Dictionary;
@@ -181,6 +182,7 @@ public class Validator {
         case SINGLE:
           return equalEnough((Float) o1, (Float) o2);
         case HALF:
+          return equalEnough((Short) o1, (Short) o2);
         default:
           throw new UnsupportedOperationException("unsupported precision: " + fpType);
       }
@@ -193,6 +195,18 @@ public class Validator {
     }
 
     return Objects.equals(o1, o2);
+  }
+
+  static boolean equalEnough(Short f1, Short f2) {
+    if (f1 == null || f2 == null) {
+      return f1 == null && f2 == null;
+    }
+    float v1 = Float16.toFloat(f1);
+    float v2 = Float16.toFloat(f2);
+    if (Float.isNaN(v1)) {
+      return Float.isNaN(v2);
+    }
+    return v1 == v2;
   }
 
   static boolean equalEnough(Float f1, Float f2) {

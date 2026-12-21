@@ -31,7 +31,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.apache.arrow.memory.BufferAllocator;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.vector.FieldVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.IntVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.arrow.vector.complex.ListVector;
@@ -41,6 +43,7 @@ import org.apache.arrow.vector.complex.impl.UnionListWriter;
 import org.apache.arrow.vector.complex.writer.BaseWriter;
 import org.apache.arrow.vector.dictionary.DictionaryProvider;
 import org.apache.arrow.vector.dictionary.DictionaryProvider.MapDictionaryProvider;
+import org.apache.arrow.vector.types.FloatingPointPrecision;
 import org.apache.arrow.vector.types.UnionMode;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
@@ -509,6 +512,7 @@ public class TestJSONFile extends BaseFileTest {
   public void testRoundtripEmptyVector() throws Exception {
     final List<Field> fields =
         Arrays.asList(
+            Field.nullable("float2", new ArrowType.FloatingPoint(FloatingPointPrecision.HALF)),
             Field.nullable("utf8", ArrowType.Utf8.INSTANCE),
             Field.nullable("largeutf8", ArrowType.LargeUtf8.INSTANCE),
             Field.nullable("binary", ArrowType.Binary.INSTANCE),
@@ -603,6 +607,103 @@ public class TestJSONFile extends BaseFileTest {
         }
       }
     }
+  }
+
+  @Test
+  public void testWriteReadFloat2JSON() throws IOException {
+    File file = tempDir.resolve("float2.json").toFile();
+    short[] values = {
+      Float16.toFloat16(1.5f),
+      Float16.toFloat16(-32.875f),
+      (short) 0x0000,
+      (short) 0x8000,
+      (short) 0x0001,
+      (short) 0x8001,
+      (short) 0x0400,
+      (short) 0x7bff,
+      Float16.POSITIVE_INFINITY,
+      (short) 0xfc00,
+      Float16.NaN,
+      (short) 0x7c01
+    };
+
+    try (BufferAllocator vectorAllocator =
+            allocator.newChildAllocator("original vectors", 0, Integer.MAX_VALUE);
+        Float2Vector vector = new Float2Vector("float16", vectorAllocator)) {
+      vector.allocateNew(values.length + 1);
+      vector.setNull(0);
+      for (int i = 0; i < values.length; i++) {
+        vector.set(i + 1, values[i]);
+      }
+      vector.setValueCount(values.length + 1);
+
+      try (VectorSchemaRoot root = VectorSchemaRoot.of(vector)) {
+        writeJSON(file, root, null);
+
+        try (BufferAllocator readerAllocator =
+                allocator.newChildAllocator("reader", 0, Integer.MAX_VALUE);
+            JsonFileReader reader = new JsonFileReader(file, readerAllocator)) {
+          assertEquals(root.getSchema(), reader.start());
+          try (VectorSchemaRoot rootFromJson = reader.read()) {
+            assertNotNull(rootFromJson);
+            Validator.compareVectorSchemaRoot(root, rootFromJson);
+            Float2Vector readVector = (Float2Vector) rootFromJson.getVector("float16");
+            assertEquals(values.length + 1, readVector.getValueCount());
+            assertTrue(readVector.isNull(0));
+            for (int i = 0; i < values.length; i++) {
+              short actual = readVector.get(i + 1);
+              if (Float16.isNaN(values[i])) {
+                assertTrue(Float16.isNaN(actual));
+              } else {
+                assertEquals(values[i], actual);
+              }
+            }
+          }
+          assertNull(reader.read());
+        }
+      }
+    }
+  }
+
+  @Test
+  public void testReadFloat2SpecJSON() throws IOException {
+    File file =
+        writeJson(
+            "{\"schema\": {\"fields\": [{\"name\": \"f16\", \"type\": {\"name\":"
+                + " \"floatingpoint\", \"precision\": \"HALF\"}, \"nullable\": true,"
+                + " \"children\": []}]}, \"batches\": [{\"count\": 4, \"columns\": [{\"name\":"
+                + " \"f16\", \"count\": 4, \"VALIDITY\": [1, 0, 1, 1], \"DATA\": [1.5, 0.0,"
+                + " -32.875, 912.414]}]}]}");
+
+    try (BufferAllocator readerAllocator =
+            allocator.newChildAllocator("reader", 0, Integer.MAX_VALUE);
+        JsonFileReader reader = new JsonFileReader(file, readerAllocator)) {
+      Schema schema = reader.start();
+      assertEquals(
+          new ArrowType.FloatingPoint(FloatingPointPrecision.HALF),
+          schema.getFields().get(0).getType());
+      try (VectorSchemaRoot root = reader.read()) {
+        assertNotNull(root);
+        Float2Vector vector = (Float2Vector) root.getVector("f16");
+        assertEquals(4, vector.getValueCount());
+        assertEquals(Float16.toFloat16(1.5f), vector.get(0));
+        assertTrue(vector.isNull(1));
+        assertEquals(Float16.toFloat16(-32.875f), vector.get(2));
+        assertEquals(Float16.toFloat16(912.414f), vector.get(3));
+      }
+      assertNull(reader.read());
+    }
+  }
+
+  @Test
+  public void testInvalidFloat2ValueDoesNotLeak() throws IOException {
+    File file =
+        writeJson(
+            "{\"schema\": {\"fields\": [{\"name\": \"f16\", \"type\": {\"name\":"
+                + " \"floatingpoint\", \"precision\": \"HALF\"}, \"nullable\": true,"
+                + " \"children\": []}]}, \"batches\": [{\"count\": 1, \"columns\": [{\"name\":"
+                + " \"f16\", \"count\": 1, \"VALIDITY\": [1], \"DATA\": [\"x\"]}]}]}");
+    assertReadRejectedWithoutLeak(file, IOException.class);
   }
 
   @Test

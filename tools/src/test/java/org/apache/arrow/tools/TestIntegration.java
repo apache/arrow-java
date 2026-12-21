@@ -33,13 +33,20 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.StringReader;
 import java.net.URL;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Map;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.tools.Integration.Command;
+import org.apache.arrow.vector.Float2Vector;
+import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.arrow.vector.complex.NonNullableStructVector;
 import org.apache.arrow.vector.complex.impl.ComplexWriterImpl;
 import org.apache.arrow.vector.complex.writer.BaseWriter.ComplexWriter;
@@ -47,6 +54,12 @@ import org.apache.arrow.vector.complex.writer.BaseWriter.StructWriter;
 import org.apache.arrow.vector.complex.writer.BigIntWriter;
 import org.apache.arrow.vector.complex.writer.Float8Writer;
 import org.apache.arrow.vector.complex.writer.IntWriter;
+import org.apache.arrow.vector.ipc.ArrowFileWriter;
+import org.apache.arrow.vector.types.FloatingPointPrecision;
+import org.apache.arrow.vector.types.pojo.ArrowType;
+import org.apache.arrow.vector.types.pojo.Field;
+import org.apache.arrow.vector.types.pojo.FieldType;
+import org.apache.arrow.vector.types.pojo.Schema;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -342,6 +355,106 @@ public class TestIntegration {
 
     assertTrue(e.getMessage().contains("Different values in column"), e.getMessage());
     assertTrue(e.getMessage().contains("999"), e.getMessage());
+  }
+
+  @Test
+  public void testFloat16Integration() throws Exception {
+    File arrowInFile = new File(testFolder, "float16In.arrow");
+    File jsonFile = new File(testFolder, "float16.json");
+    File arrowFromJsonFile = new File(testFolder, "float16FromJson.arrow");
+    File streamFile = new File(testFolder, "float16.stream");
+    File arrowFromStreamFile = new File(testFolder, "float16FromStream.arrow");
+
+    Short[] nullableValues = {
+      null, Float16.toFloat16(1.5f), Float16.toFloat16(-32.875f), Float16.NaN
+    };
+    short[] nonNullableValues = {
+      Float16.toFloat16(0.0f), Float16.toFloat16(912.5f), Float16.toFloat16(-0.5f), Float16.NaN
+    };
+
+    Schema schema =
+        new Schema(
+            Arrays.asList(
+                Field.nullable(
+                    "float16_nullable", new ArrowType.FloatingPoint(FloatingPointPrecision.HALF)),
+                new Field(
+                    "float16_nonnullable",
+                    FieldType.notNullable(new ArrowType.FloatingPoint(FloatingPointPrecision.HALF)),
+                    Collections.emptyList())));
+    try (BufferAllocator vectorAllocator =
+            allocator.newChildAllocator("float16 vectors", 0, Integer.MAX_VALUE);
+        VectorSchemaRoot root = VectorSchemaRoot.create(schema, vectorAllocator);
+        FileOutputStream out = new FileOutputStream(arrowInFile);
+        ArrowFileWriter writer = new ArrowFileWriter(root, null, out.getChannel())) {
+      Float2Vector nullableVec = (Float2Vector) root.getVector("float16_nullable");
+      Float2Vector nonNullableVec = (Float2Vector) root.getVector("float16_nonnullable");
+      writer.start();
+
+      nullableVec.allocateNew(nullableValues.length);
+      nonNullableVec.allocateNew(nonNullableValues.length);
+      for (int i = 0; i < nullableValues.length; i++) {
+        if (nullableValues[i] == null) {
+          nullableVec.setNull(i);
+        } else {
+          nullableVec.set(i, nullableValues[i]);
+        }
+        nonNullableVec.set(i, nonNullableValues[i]);
+      }
+      root.setRowCount(nullableValues.length);
+      writer.writeBatch();
+
+      root.setRowCount(0);
+      writer.writeBatch();
+      writer.end();
+    }
+
+    Integration integration = new Integration();
+    integration.run(
+        new String[] {
+          "-arrow",
+          arrowInFile.getAbsolutePath(),
+          "-json",
+          jsonFile.getAbsolutePath(),
+          "-command",
+          Command.ARROW_TO_JSON.name()
+        });
+    integration.run(
+        new String[] {
+          "-arrow",
+          arrowFromJsonFile.getAbsolutePath(),
+          "-json",
+          jsonFile.getAbsolutePath(),
+          "-command",
+          Command.JSON_TO_ARROW.name()
+        });
+    integration.run(
+        new String[] {
+          "-arrow",
+          arrowFromJsonFile.getAbsolutePath(),
+          "-json",
+          jsonFile.getAbsolutePath(),
+          "-command",
+          Command.VALIDATE.name()
+        });
+
+    try (FileInputStream in = new FileInputStream(arrowFromJsonFile);
+        FileOutputStream out = new FileOutputStream(streamFile)) {
+      FileToStream.convert(in, out);
+    }
+    try (FileInputStream in = new FileInputStream(streamFile);
+        FileOutputStream out = new FileOutputStream(arrowFromStreamFile)) {
+      StreamToFile.convert(in, out);
+    }
+
+    integration.run(
+        new String[] {
+          "-arrow",
+          arrowFromStreamFile.getAbsolutePath(),
+          "-json",
+          jsonFile.getAbsolutePath(),
+          "-command",
+          Command.VALIDATE.name()
+        });
   }
 
   @Test

@@ -52,6 +52,7 @@ import java.util.Objects;
 import java.util.Set;
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.util.AutoCloseables;
 import org.apache.arrow.util.Preconditions;
 import org.apache.arrow.vector.BaseVariableWidthViewVector;
@@ -61,6 +62,7 @@ import org.apache.arrow.vector.BufferLayout.BufferType;
 import org.apache.arrow.vector.Decimal256Vector;
 import org.apache.arrow.vector.DecimalVector;
 import org.apache.arrow.vector.FieldVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -597,6 +599,22 @@ public class JsonFileReader implements AutoCloseable, DictionaryProvider {
           }
         };
 
+    BufferReader FLOAT2 =
+        new BufferReader() {
+          @Override
+          protected ArrowBuf read(BufferAllocator allocator, int count) throws IOException {
+            final long size = (long) count * Float2Vector.TYPE_WIDTH;
+            ArrowBuf buf = allocate(allocator, size);
+
+            for (int i = 0; i < count; i++) {
+              parser.nextToken();
+              buf.writeShort(Float16.toFloat16(parser.getFloatValue()));
+            }
+
+            return buf;
+          }
+        };
+
     BufferReader FLOAT4 =
         new BufferReader() {
           @Override
@@ -799,6 +817,9 @@ public class JsonFileReader implements AutoCloseable, DictionaryProvider {
           break;
         case UINT8:
           reader = helper.UINT8;
+          break;
+        case FLOAT2:
+          reader = helper.FLOAT2;
           break;
         case FLOAT4:
           reader = helper.FLOAT4;
