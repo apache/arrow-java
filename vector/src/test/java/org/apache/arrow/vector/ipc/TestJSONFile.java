@@ -666,6 +666,48 @@ public class TestJSONFile extends BaseFileTest {
   }
 
   @Test
+  public void testWriteReadNestedFloat2NaNJSON() throws IOException {
+    // JSON writes every NaN as NaN, and it is read back as Float16.NaN, so the bits of other NaNs
+    // are lost. Validator must still accept them inside nested values.
+    File file = tempDir.resolve("nested_float2.json").toFile();
+    short[] values = {Float16.toFloat16(1.5f), (short) 0xfe00, (short) 0x7c01};
+
+    try (BufferAllocator vectorAllocator =
+            allocator.newChildAllocator("original vectors", 0, Integer.MAX_VALUE);
+        ListVector vector = ListVector.empty("list", vectorAllocator)) {
+      vector.addOrGetVector(
+          FieldType.nullable(new ArrowType.FloatingPoint(FloatingPointPrecision.HALF)));
+      vector.allocateNew();
+      Float2Vector data = (Float2Vector) vector.getDataVector();
+      int start = vector.startNewValue(0);
+      for (int i = 0; i < values.length; i++) {
+        data.setSafe(start + i, values[i]);
+      }
+      vector.endValue(0, values.length);
+      vector.setValueCount(1);
+
+      try (VectorSchemaRoot root = VectorSchemaRoot.of(vector)) {
+        writeJSON(file, root, null);
+
+        try (BufferAllocator readerAllocator =
+                allocator.newChildAllocator("reader", 0, Integer.MAX_VALUE);
+            JsonFileReader reader = new JsonFileReader(file, readerAllocator)) {
+          assertEquals(root.getSchema(), reader.start());
+          try (VectorSchemaRoot rootFromJson = reader.read()) {
+            assertNotNull(rootFromJson);
+            Float2Vector readData =
+                (Float2Vector) ((ListVector) rootFromJson.getVector("list")).getDataVector();
+            assertEquals(Float16.NaN, readData.get(1));
+            assertEquals(Float16.NaN, readData.get(2));
+            Validator.compareVectorSchemaRoot(root, rootFromJson);
+          }
+          assertNull(reader.read());
+        }
+      }
+    }
+  }
+
+  @Test
   public void testReadFloat2SpecJSON() throws IOException {
     File file =
         writeJson(
