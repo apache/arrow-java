@@ -742,6 +742,69 @@ public class TestRangeEqualsVisitor {
   }
 
   @Test
+  public void testFloat2ApproxEqualsEqualizerConstructorDefaults() {
+    try (final Float2Vector left = new Float2Vector("float2", allocator);
+        final Float2Vector right = new Float2Vector("float2", allocator)) {
+
+      // Row 0: 1.0 vs 1.0 + 2^-10 (~9.77e-4, within 0.01f but exceeding DEFAULT_FLOAT_EPSILON).
+      // Row 1: 0.0 vs 2^-24 (~5.96e-8, within DEFAULT_FLOAT_EPSILON).
+      left.allocateNew(2);
+      left.set(0, Float16.toFloat16(1.0f));
+      left.set(1, (short) 0x0000);
+      left.setValueCount(2);
+
+      right.allocateNew(2);
+      right.set(0, (short) (Float16.toFloat16(1.0f) + 1));
+      right.set(1, (short) 0x0001);
+      right.setValueCount(2);
+
+      Range oneUlpRange = new Range(0, 0, 1);
+      Range subnormalRange = new Range(1, 1, 1);
+
+      assertTrue(new ApproxEqualsVisitor(left, right, 0.01f, 0.01).rangeEquals(oneUlpRange));
+      assertFalse(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.01f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.01))
+              .rangeEquals(oneUlpRange));
+      assertFalse(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.01f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.01),
+                  RangeEqualsVisitor.DEFAULT_TYPE_COMPARATOR)
+              .rangeEquals(oneUlpRange));
+      assertTrue(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float2EpsilonEqualizer(0.01f),
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.01f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.01))
+              .rangeEquals(oneUlpRange));
+
+      assertTrue(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.0f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.0))
+              .rangeEquals(subnormalRange));
+      assertTrue(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.0f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.0),
+                  RangeEqualsVisitor.DEFAULT_TYPE_COMPARATOR)
+              .rangeEquals(subnormalRange));
+    }
+  }
+
+  @Test
   public void testFloat2ApproxEqualsSpecialValues() {
     final short posZero = 0x0000;
     final short negZero = (short) 0x8000;

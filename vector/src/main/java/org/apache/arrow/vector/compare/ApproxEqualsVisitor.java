@@ -85,7 +85,17 @@ public class ApproxEqualsVisitor extends RangeEqualsVisitor {
         new ValueEpsilonEqualizers.Float8EpsilonEqualizer(doubleEpsilon));
   }
 
-  /** Constructs a new instance. */
+  /**
+   * Constructs a new instance. Half-precision float ({@link Float2Vector}) values are compared
+   * using {@link ValueEpsilonEqualizers.Float2EpsilonEqualizer} with {@link
+   * #DEFAULT_FLOAT_EPSILON}, regardless of {@code floatDiffFunction}; use the overload accepting
+   * {@code float2DiffFunction} to customize Float16 comparison.
+   *
+   * @param left the left vector.
+   * @param right the right vector.
+   * @param floatDiffFunction the equalizer for float values.
+   * @param doubleDiffFunction the equalizer for double values.
+   */
   public ApproxEqualsVisitor(
       ValueVector left,
       ValueVector right,
@@ -119,7 +129,10 @@ public class ApproxEqualsVisitor extends RangeEqualsVisitor {
   }
 
   /**
-   * Constructs a new instance.
+   * Constructs a new instance. Half-precision float ({@link Float2Vector}) values are compared
+   * using {@link ValueEpsilonEqualizers.Float2EpsilonEqualizer} with {@link
+   * #DEFAULT_FLOAT_EPSILON}, regardless of {@code floatDiffFunction}; use the overload accepting
+   * {@code float2DiffFunction} to customize Float16 comparison.
    *
    * @param left the left vector.
    * @param right the right vector.
