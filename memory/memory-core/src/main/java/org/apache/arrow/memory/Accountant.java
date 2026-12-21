@@ -157,15 +157,23 @@ class Accountant implements AutoCloseable {
    * concurrent threads.
    *
    * @param size The size of the allocation.
+   * @param details Where to record the outcome at each allocator, or null if not needed.
    * @return The outcome of the allocation.
    */
   private AllocationOutcome.Status allocate(
       final long size, @Nullable AllocationOutcomeDetails details) {
+    final int detailsSize = details != null ? details.allocEntries.size() : 0;
+    // Memory already obtained from the parent for this request. It is kept when the CAS loses a
+    // race, so that the next attempt only has to adjust the difference.
+    long parentCharge = 0;
     while (true) {
       final long oldLocal = locallyHeldMemory;
       final long newLocal = oldLocal + size;
       final boolean overflow = ((oldLocal ^ newLocal) & (size ^ newLocal)) < 0;
       if (overflow || newLocal > allocationLimit) {
+        if (parentCharge > 0 && parent != null) {
+          parent.releaseBytes(parentCharge);
+        }
         if (details != null) {
           details.pushEntry(this, oldLocal, size, 0, true);
         }
@@ -173,29 +181,41 @@ class Accountant implements AutoCloseable {
       }
 
       final long beyondReservation = newLocal - reservation;
-      final int detailsSize = details != null ? details.allocEntries.size() : 0;
       if (details != null) {
         details.pushEntry(this, oldLocal, size, size - Math.min(beyondReservation, size), false);
       }
 
-      long parentRequest = 0;
-      if (beyondReservation > 0 && parent != null) {
-        parentRequest = Math.min(beyondReservation, size);
-        final AllocationOutcome.Status parentOutcome = parent.allocate(parentRequest, details);
-        if (!parentOutcome.isOk()) {
+      boolean parentOk = true;
+      if (parent != null) {
+        final long parentRequest = Math.max(0, Math.min(beyondReservation, size));
+        if (parentRequest > parentCharge) {
+          parentOk = parent.allocate(parentRequest - parentCharge, details).isOk();
+        } else if (parentRequest < parentCharge) {
+          parent.releaseBytes(parentCharge - parentRequest);
+        }
+        if (parentOk) {
+          parentCharge = parentRequest;
+        } else if (locallyHeldMemory + size - reservation >= parentRequest) {
+          if (parentCharge > 0) {
+            parent.releaseBytes(parentCharge);
+          }
           return AllocationOutcome.Status.FAILED_PARENT;
         }
+        // Otherwise local memory was released in the meantime and the request needs less from the
+        // parent than what was refused: try again.
       }
 
-      if (LOCALLY_HELD_MEMORY_UPDATER.compareAndSet(this, oldLocal, newLocal)) {
+      if (parentOk && LOCALLY_HELD_MEMORY_UPDATER.compareAndSet(this, oldLocal, newLocal)) {
         updatePeak();
         return AllocationOutcome.Status.SUCCESS;
       }
 
-      if (parentRequest > 0 && parent != null) {
-        parent.releaseBytes(parentRequest);
-      }
       if (details != null) {
+        // Start over, so that the details describe a single attempt.
+        if (parentCharge > 0 && parent != null) {
+          parent.releaseBytes(parentCharge);
+          parentCharge = 0;
+        }
         while (details.allocEntries.size() > detailsSize) {
           details.allocEntries.removeLast();
         }

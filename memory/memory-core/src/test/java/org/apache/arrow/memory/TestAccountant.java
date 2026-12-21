@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
@@ -183,6 +184,71 @@ public class TestAccountant {
     assertEquals(0, parent.getAllocatedMemory());
     child.close();
     parent.close();
+  }
+
+  @Test
+  public void parentRefusalIsRetriedWhenLocalMemoryWasReleased() {
+    final Accountant parent = new Accountant(null, "parent", 0, 100);
+    final AtomicBoolean release = new AtomicBoolean();
+    final Accountant child =
+        new Accountant(parent, "child", 100, 1000) {
+          @Override
+          public long getLimit() {
+            // Called while recording the details, between reading the held memory and asking the
+            // parent: stands in for another thread releasing memory at that point.
+            if (release.compareAndSet(true, false)) {
+              releaseBytes(50);
+            }
+            return super.getLimit();
+          }
+        };
+    assertTrue(child.allocateBytes(100).isOk());
+
+    // The reservation is used up and the parent has nothing left.
+    assertEquals(AllocationOutcome.Status.FAILED_PARENT, child.allocateBytes(50).getStatus());
+
+    // Same request, but it fits in the reservation by the time the parent refuses it.
+    release.set(true);
+    assertEquals(AllocationOutcome.Status.SUCCESS, child.allocateBytes(50).getStatus());
+    assertFalse(release.get());
+    assertEquals(100, child.getAllocatedMemory());
+    assertEquals(100, parent.getAllocatedMemory());
+
+    child.releaseBytes(100);
+    child.close();
+    parent.close();
+    assertEquals(0, parent.getAllocatedMemory());
+  }
+
+  @Test
+  public void concurrentAllocationsAcrossReservationKeepParentAccurate() throws Exception {
+    // The reservation is not a multiple of the request size, so what a request needs from the
+    // parent changes between attempts. First the child limit refuses requests, then the parent's.
+    checkAllocationsAcrossReservation(Long.MAX_VALUE, 64 * 4);
+    checkAllocationsAcrossReservation(96 + 64 * 2, Long.MAX_VALUE);
+  }
+
+  private void checkAllocationsAcrossReservation(long parentLimit, long childLimit)
+      throws Exception {
+    final Accountant parent = new Accountant(null, "parent", 0, parentLimit);
+    final Accountant child = new Accountant(parent, "child", 96, childLimit);
+
+    runConcurrent(
+        8,
+        1000,
+        t -> {
+          for (int i = 0; i < 100; i++) {
+            if (child.allocateBytes(64).isOk()) {
+              child.releaseBytes(64);
+            }
+          }
+        });
+
+    assertEquals(0, child.getAllocatedMemory());
+    assertEquals(96, parent.getAllocatedMemory());
+    child.close();
+    parent.close();
+    assertEquals(0, parent.getAllocatedMemory());
   }
 
   private void runConcurrent(int threads, int rounds, IntConsumer task) throws Exception {
