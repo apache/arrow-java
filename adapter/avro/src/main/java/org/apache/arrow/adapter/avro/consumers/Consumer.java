@@ -38,7 +38,12 @@ public interface Consumer<T extends FieldVector> extends AutoCloseable {
   /** Add null value to vector by making writer position + 1. */
   void addNull();
 
-  /** Set the position to write value into vector. */
+  /**
+   * Set the position to write value into vector. Consumers writing to variable-width vectors
+   * require non-decreasing positions.
+   *
+   * @throws IllegalArgumentException if a variable-width consumer is moved backwards
+   */
   void setPosition(int index);
 
   /** Get the vector within the consumer. */

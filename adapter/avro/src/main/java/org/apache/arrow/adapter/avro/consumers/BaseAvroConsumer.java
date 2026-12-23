@@ -16,6 +16,7 @@
  */
 package org.apache.arrow.adapter.avro.consumers;
 
+import org.apache.arrow.vector.BaseVariableWidthVector;
 import org.apache.arrow.vector.FieldVector;
 
 /**
@@ -44,6 +45,9 @@ public abstract class BaseAvroConsumer<T extends FieldVector> implements Consume
 
   @Override
   public void setPosition(int index) {
+    if (vector instanceof BaseVariableWidthVector && index < currentIndex) {
+      throw new IllegalArgumentException("Cannot move a variable-width consumer backwards");
+    }
     currentIndex = index;
   }
 

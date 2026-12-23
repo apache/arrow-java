@@ -17,6 +17,7 @@
 package org.apache.arrow.adapter.avro;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -26,8 +27,10 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.arrow.adapter.avro.consumers.AvroBytesConsumer;
 import org.apache.arrow.adapter.avro.consumers.AvroStringConsumer;
 import org.apache.arrow.vector.FieldVector;
+import org.apache.arrow.vector.VarBinaryVector;
 import org.apache.arrow.vector.VarCharVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.arrow.vector.complex.ListVector;
@@ -89,6 +92,57 @@ public class AvroToArrowTest extends AvroTestBase {
       }
       vector.setValueCount(data.size());
       checkPrimitiveResult(data, vector);
+    }
+  }
+
+  @Test
+  public void testStringConsumerRejectsBackwardsPosition() throws Exception {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    BinaryEncoder encoder = EncoderFactory.get().directBinaryEncoder(out, null);
+    for (String value : Arrays.asList("first", "third", "fourth")) {
+      encoder.writeString(value);
+    }
+    encoder.flush();
+    BinaryDecoder decoder = DecoderFactory.get().binaryDecoder(out.toByteArray(), null);
+
+    VarCharVector vector = new VarCharVector("str", config.getAllocator());
+    try (AvroStringConsumer consumer = new AvroStringConsumer(vector)) {
+      vector.allocateNew();
+      consumer.consume(decoder);
+      consumer.setPosition(2);
+      consumer.consume(decoder);
+
+      assertThrows(IllegalArgumentException.class, () -> consumer.setPosition(1));
+
+      consumer.consume(decoder);
+      vector.setValueCount(4);
+      checkPrimitiveResult(Arrays.asList("first", null, "third", "fourth"), vector);
+    }
+  }
+
+  @Test
+  public void testBytesConsumerRejectsBackwardsPosition() throws Exception {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    BinaryEncoder encoder = EncoderFactory.get().directBinaryEncoder(out, null);
+    for (byte[] value : Arrays.asList(new byte[] {1}, new byte[] {2, 3}, new byte[] {4})) {
+      encoder.writeBytes(ByteBuffer.wrap(value));
+    }
+    encoder.flush();
+    BinaryDecoder decoder = DecoderFactory.get().binaryDecoder(out.toByteArray(), null);
+
+    VarBinaryVector vector = new VarBinaryVector("bytes", config.getAllocator());
+    try (AvroBytesConsumer consumer = new AvroBytesConsumer(vector)) {
+      vector.allocateNew();
+      consumer.consume(decoder);
+      consumer.setPosition(2);
+      consumer.consume(decoder);
+
+      assertThrows(IllegalArgumentException.class, () -> consumer.setPosition(1));
+
+      consumer.consume(decoder);
+      vector.setValueCount(4);
+      checkPrimitiveResult(
+          Arrays.asList(new byte[] {1}, null, new byte[] {2, 3}, new byte[] {4}), vector);
     }
   }
 
