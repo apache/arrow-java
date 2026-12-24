@@ -44,8 +44,9 @@ final class SchemaImporter {
 
   private final BufferAllocator allocator;
 
-  public SchemaImporter(BufferAllocator allocator) {
+  public SchemaImporter(BufferAllocator allocator, long nextDictionaryID) {
     this.allocator = allocator;
+    this.nextDictionaryID = nextDictionaryID;
   }
 
   Field importField(ArrowSchema schema, CDataDictionaryProvider provider) {
