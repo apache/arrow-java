@@ -20,15 +20,19 @@ import static java.util.Arrays.asList;
 import static org.apache.arrow.vector.BitVectorHelper.getValidityBufferSizeFromCount;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.vector.complex.LargeListVector;
+import org.apache.arrow.vector.complex.ListVector;
 import org.apache.arrow.vector.complex.NonNullableStructVector;
 import org.apache.arrow.vector.complex.impl.ComplexWriterImpl;
 import org.apache.arrow.vector.complex.reader.FieldReader;
@@ -46,6 +50,8 @@ import org.apache.arrow.vector.types.pojo.Schema;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestVectorUnloadLoad {
 
@@ -284,6 +290,62 @@ public class TestVectorUnloadLoad {
       for (ArrowBuf arrowBuf : values) {
         arrowBuf.getReferenceManager().release();
       }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 5, 1 << 27})
+  public void testLoadListWithInvalidLastOffset(int lastOffset) {
+    try (ListVector list = ListVector.empty("list", allocator)) {
+      list.addOrGetVector(FieldType.nullable(new ArrowType.Int(32, true)));
+      IntVector values = (IntVector) list.getDataVector();
+      for (int i = 0; i < 4; i++) {
+        values.setSafe(i, i);
+      }
+      list.startNewValue(0);
+      list.endValue(0, 1);
+      list.startNewValue(1);
+      list.endValue(1, 3);
+      list.setValueCount(2);
+
+      assertLoadFails(list, offsets -> offsets.setInt(2 * ListVector.OFFSET_WIDTH, lastOffset));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {-1, 5, 1 << 27, 1L << 32})
+  public void testLoadLargeListWithInvalidLastOffset(long lastOffset) {
+    try (LargeListVector list = LargeListVector.empty("list", allocator)) {
+      list.addOrGetVector(FieldType.nullable(new ArrowType.Int(32, true)));
+      IntVector values = (IntVector) list.getDataVector();
+      for (int i = 0; i < 4; i++) {
+        values.setSafe(i, i);
+      }
+      list.startNewValue(0);
+      list.endValue(0, 1);
+      list.startNewValue(1);
+      list.endValue(1, 3);
+      list.setValueCount(2);
+
+      assertLoadFails(
+          list, offsets -> offsets.setLong(2 * LargeListVector.OFFSET_WIDTH, lastOffset));
+    }
+  }
+
+  /** Checks that a batch with changed offsets is rejected before the child vector grows. */
+  private void assertLoadFails(FieldVector list, Consumer<ArrowBuf> changeOffsets) {
+    Schema schema = new Schema(Collections.singletonList(list.getField()));
+    try (BufferAllocator loadAllocator = allocator.newChildAllocator("load", 0, 1 << 20);
+        VectorSchemaRoot source = new VectorSchemaRoot(Collections.singletonList(list));
+        ArrowRecordBatch batch = new VectorUnloader(source).getRecordBatch();
+        VectorSchemaRoot target = VectorSchemaRoot.create(schema, loadAllocator)) {
+      new VectorLoader(target).load(batch);
+      assertEquals(list.getObject(1), target.getVector("list").getObject(1));
+
+      changeOffsets.accept(batch.getBuffers().get(1));
+      IllegalArgumentException e =
+          assertThrows(IllegalArgumentException.class, () -> new VectorLoader(target).load(batch));
+      assertTrue(e.getMessage().contains("last offset"), e.getMessage());
     }
   }
 

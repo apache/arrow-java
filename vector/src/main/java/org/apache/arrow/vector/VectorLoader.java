@@ -26,6 +26,8 @@ import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.util.AutoCloseables;
 import org.apache.arrow.util.Collections2;
+import org.apache.arrow.vector.complex.LargeListVector;
+import org.apache.arrow.vector.complex.ListVector;
 import org.apache.arrow.vector.compression.CompressionCodec;
 import org.apache.arrow.vector.compression.CompressionUtil;
 import org.apache.arrow.vector.compression.NoCompressionCodec;
@@ -101,7 +103,8 @@ public class VectorLoader {
     }
   }
 
-  private void loadBuffers(
+  /** Loads the vector and its children, and returns the length of its field node. */
+  private int loadBuffers(
       FieldVector vector,
       Field field,
       Iterator<ArrowBuf> buffers,
@@ -167,9 +170,37 @@ public class VectorLoader {
       for (int i = 0; i < childrenFromFields.size(); i++) {
         Field child = children.get(i);
         FieldVector fieldVector = childrenFromFields.get(i);
-        loadBuffers(fieldVector, child, buffers, nodes, codec, variadicBufferCounts);
+        int childLength =
+            loadBuffers(fieldVector, child, buffers, nodes, codec, variadicBufferCounts);
+        checkLastOffset(storageVector, field, fieldNode.getLength(), childLength);
       }
     }
+    return fieldNode.getLength();
+  }
+
+  /**
+   * Checks the last offset of a list against the length of its child. Setting the row count sizes
+   * the child vector from that offset, so a wrong one would allocate memory the batch has no data
+   * for.
+   */
+  private static void checkLastOffset(
+      FieldVector vector, Field field, int length, int childLength) {
+    long lastOffset;
+    if (length == 0) {
+      return;
+    } else if (vector instanceof ListVector) {
+      lastOffset = vector.getOffsetBuffer().getInt((long) length * ListVector.OFFSET_WIDTH);
+    } else if (vector instanceof LargeListVector) {
+      lastOffset = vector.getOffsetBuffer().getLong((long) length * LargeListVector.OFFSET_WIDTH);
+    } else {
+      return;
+    }
+    checkArgument(
+        lastOffset >= 0 && lastOffset <= childLength,
+        "last offset of field %s must be between 0 and the length of its child, %s, but was %s",
+        field,
+        childLength,
+        lastOffset);
   }
 
   /**
