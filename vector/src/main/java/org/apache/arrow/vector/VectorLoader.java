@@ -26,8 +26,14 @@ import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.util.AutoCloseables;
 import org.apache.arrow.util.Collections2;
+import org.apache.arrow.vector.complex.DenseUnionVector;
+import org.apache.arrow.vector.complex.FixedSizeListVector;
 import org.apache.arrow.vector.complex.LargeListVector;
+import org.apache.arrow.vector.complex.LargeListViewVector;
 import org.apache.arrow.vector.complex.ListVector;
+import org.apache.arrow.vector.complex.ListViewVector;
+import org.apache.arrow.vector.complex.NonNullableStructVector;
+import org.apache.arrow.vector.complex.UnionVector;
 import org.apache.arrow.vector.compression.CompressionCodec;
 import org.apache.arrow.vector.compression.CompressionUtil;
 import org.apache.arrow.vector.compression.NoCompressionCodec;
@@ -103,7 +109,10 @@ public class VectorLoader {
     }
   }
 
-  /** Loads the vector and its children, and returns the length of its field node. */
+  /**
+   * Loads the vector and its children, and returns how many values their buffers can hold, up to
+   * the length of the field node.
+   */
   private int loadBuffers(
       FieldVector vector,
       Field field,
@@ -159,6 +168,7 @@ public class VectorLoader {
             "Could not load buffers for field " + field + ". error message: " + e.getMessage(), e);
       }
     }
+    int loadedValueCount = Math.min(fieldNode.getLength(), getBufferValueCapacity(storageVector));
     List<Field> children = field.getChildren();
     if (children.size() > 0) {
       List<FieldVector> childrenFromFields = vector.getChildrenFromFields();
@@ -170,36 +180,98 @@ public class VectorLoader {
       for (int i = 0; i < childrenFromFields.size(); i++) {
         Field child = children.get(i);
         FieldVector fieldVector = childrenFromFields.get(i);
-        int childLength =
+        int childValueCount =
             loadBuffers(fieldVector, child, buffers, nodes, codec, variadicBufferCounts);
-        checkLastOffset(storageVector, field, fieldNode.getLength(), childLength);
+        checkLastOffset(storageVector, field, fieldNode.getLength(), childValueCount);
+        if (storageVector instanceof NonNullableStructVector
+            || storageVector instanceof UnionVector) {
+          loadedValueCount = Math.min(loadedValueCount, childValueCount);
+        } else if (storageVector instanceof FixedSizeListVector) {
+          int listSize = ((FixedSizeListVector) storageVector).getListSize();
+          if (listSize > 0) {
+            loadedValueCount = Math.min(loadedValueCount, childValueCount / listSize);
+          }
+        }
       }
     }
-    return fieldNode.getLength();
+    return loadedValueCount;
   }
 
   /**
-   * Checks the last offset of a list against the length of its child. Setting the row count sizes
-   * the child vector from that offset, so a wrong one would allocate memory the batch has no data
-   * for.
+   * Returns how many values the vector's own buffers can hold, without its children. {@link
+   * FieldVector#getValueCapacity()} can't be used for nested vectors, because it also counts the
+   * children, and a list may have fewer child values than lists.
+   */
+  private static int getBufferValueCapacity(FieldVector vector) {
+    long capacity;
+    if (vector instanceof BaseFixedWidthVector
+        || vector instanceof BaseVariableWidthVector
+        || vector instanceof BaseLargeVariableWidthVector
+        || vector instanceof BaseVariableWidthViewVector) {
+      capacity = vector.getValueCapacity();
+    } else if (vector instanceof ListViewVector) {
+      capacity =
+          Math.min(
+              vector.getOffsetBuffer().capacity() / ListViewVector.OFFSET_WIDTH,
+              ((ListViewVector) vector).getSizeBuffer().capacity() / ListViewVector.SIZE_WIDTH);
+    } else if (vector instanceof LargeListViewVector) {
+      capacity =
+          Math.min(
+              vector.getOffsetBuffer().capacity() / LargeListViewVector.OFFSET_WIDTH,
+              ((LargeListViewVector) vector).getSizeBuffer().capacity()
+                  / LargeListViewVector.SIZE_WIDTH);
+    } else if (vector instanceof UnionVector) {
+      capacity = ((UnionVector) vector).getTypeBuffer().capacity();
+    } else if (vector instanceof DenseUnionVector) {
+      capacity =
+          Math.min(
+              ((DenseUnionVector) vector).getTypeBuffer().capacity(),
+              vector.getOffsetBuffer().capacity() / DenseUnionVector.OFFSET_WIDTH);
+    } else {
+      // The offsets of a list are checked with its child. The others have no buffer of values.
+      return Integer.MAX_VALUE;
+    }
+    return (int) Math.min(capacity, Integer.MAX_VALUE);
+  }
+
+  /**
+   * Checks the last offset of a list against the number of values its child holds. Setting the row
+   * count sizes the child vector from that offset, so a wrong one would allocate memory the batch
+   * has no data for. This includes an empty list, whose first offset is used if its parent has more
+   * values.
    */
   private static void checkLastOffset(
-      FieldVector vector, Field field, int length, int childLength) {
-    long lastOffset;
-    if (length == 0) {
-      return;
-    } else if (vector instanceof ListVector) {
-      lastOffset = vector.getOffsetBuffer().getInt((long) length * ListVector.OFFSET_WIDTH);
+      FieldVector vector, Field field, int length, int childValueCount) {
+    int offsetWidth;
+    if (vector instanceof ListVector) {
+      offsetWidth = ListVector.OFFSET_WIDTH;
     } else if (vector instanceof LargeListVector) {
-      lastOffset = vector.getOffsetBuffer().getLong((long) length * LargeListVector.OFFSET_WIDTH);
+      offsetWidth = LargeListVector.OFFSET_WIDTH;
     } else {
       return;
     }
+    ArrowBuf offsets = vector.getOffsetBuffer();
+    if (length == 0 && offsets.capacity() == 0) {
+      // An empty list may have no offsets.
+      return;
+    }
+    long lastOffsetIndex = (long) length * offsetWidth;
     checkArgument(
-        lastOffset >= 0 && lastOffset <= childLength,
-        "last offset of field %s must be between 0 and the length of its child, %s, but was %s",
+        offsets.capacity() >= lastOffsetIndex + offsetWidth,
+        "offset buffer of field %s must hold %s offsets, but has only %s bytes",
         field,
-        childLength,
+        length + 1L,
+        offsets.capacity());
+    long lastOffset =
+        vector instanceof ListVector
+            ? offsets.getInt(lastOffsetIndex)
+            : offsets.getLong(lastOffsetIndex);
+    checkArgument(
+        lastOffset >= 0 && lastOffset <= childValueCount,
+        "last offset of field %s must be between 0 and the number of values of its child, %s, but"
+            + " was %s",
+        field,
+        childValueCount,
         lastOffset);
   }
 
