@@ -34,6 +34,11 @@ package org.apache.arrow.vector.complex.impl;
   <#return type?starts_with("TimeStamp") && type?ends_with("TZ")>
 </#function>
 
+<#-- Types whose ArrowType parameters (timezone, unit, byte width) are carried on the holder. -->
+<#function is_holder_typed type>
+  <#return is_timestamp_tz(type) || type == "Duration" || type == "FixedSizeBinary">
+</#function>
+
 /*
  * This class is generated using freemarker and the ${.template_name} template.
  */
@@ -131,17 +136,18 @@ public class ComplexCopier {
   <#assign fields = minor.fields!type.fields />
   <#assign uncappedName = name?uncap_first/>
 
-  <#if !minor.typeParams?? || minor.class?starts_with("Decimal") || is_timestamp_tz(minor.class) >
+  <#if !minor.typeParams?? || minor.class?starts_with("Decimal") || is_holder_typed(minor.class) >
 
       case ${name?upper_case}:
         if (reader.isSet()) {
           Nullable${name}Holder ${uncappedName}Holder = new Nullable${name}Holder();
           reader.read(${uncappedName}Holder);
           if (${uncappedName}Holder.isSet == 1) {
-            <#if is_timestamp_tz(minor.class)>
+            <#if is_holder_typed(minor.class)>
             ${name}Holder holder = new ${name}Holder();
-            holder.value = ${uncappedName}Holder.value;
-            holder.timezone = ${uncappedName}Holder.timezone;
+            <#list fields + minor.typeParams as field>
+            holder.${field.name} = ${uncappedName}Holder.${field.name};
+            </#list>
             writer.write(holder);
             <#else>
             writer.write${name}(<#list fields as field>${uncappedName}Holder.${field.name}<#if field_has_next>, </#if></#list><#if minor.class?starts_with("Decimal")>, new ArrowType.Decimal(${uncappedName}Holder.precision, ${uncappedName}Holder.scale, ${name}Holder.WIDTH * 8)</#if>);
@@ -186,6 +192,28 @@ public class ComplexCopier {
                 + reader.getField().getType());
       }
     </#if>
+    <#if minor.class == "Duration">
+    case ${name?upper_case}:
+      if (reader.getField().getType() instanceof ArrowType.Duration) {
+        ArrowType.Duration type = (ArrowType.Duration) reader.getField().getType();
+        return (FieldWriter) writer.${uncappedName}(name, type.getUnit());
+      } else {
+        throw new UnsupportedOperationException(
+            "Cannot copy " + reader.getMinorType() + " from a field of type "
+                + reader.getField().getType());
+      }
+    </#if>
+    <#if minor.class == "FixedSizeBinary">
+    case ${name?upper_case}:
+      if (reader.getField().getType() instanceof ArrowType.FixedSizeBinary) {
+        ArrowType.FixedSizeBinary type = (ArrowType.FixedSizeBinary) reader.getField().getType();
+        return (FieldWriter) writer.${uncappedName}(name, type.getByteWidth());
+      } else {
+        throw new UnsupportedOperationException(
+            "Cannot copy " + reader.getMinorType() + " from a field of type "
+                + reader.getField().getType());
+      }
+    </#if>
 
     </#list></#list>
     case STRUCT:
@@ -210,7 +238,7 @@ public class ComplexCopier {
     <#list vv.types as type><#list type.minor as minor><#assign name = minor.class?cap_first />
     <#assign fields = minor.fields!type.fields />
     <#assign uncappedName = name?uncap_first/>
-    <#if !minor.typeParams?? || minor.class?starts_with("Decimal") || is_timestamp_tz(minor.class) >
+    <#if !minor.typeParams?? || minor.class?starts_with("Decimal") || is_holder_typed(minor.class) >
     case ${name?upper_case}:
     return (FieldWriter) writer.<#if name == "Int">integer<#else>${uncappedName}</#if>();
     </#if>
@@ -257,6 +285,31 @@ public class ComplexCopier {
           // The map writer writes into the entry struct, so create the key or value field with
           // the source timezone, as the struct lookup does.
           return (FieldWriter) ((FieldWriter) writer).${uncappedName}(name, type.getTimezone());
+        } else {
+          throw new UnsupportedOperationException(
+              "Cannot copy " + reader.getMinorType() + " from a field of type "
+                  + reader.getField().getType());
+        }
+    </#if>
+    <#if minor.class == "Duration">
+      case ${name?upper_case}:
+        if (reader.getField().getType() instanceof ArrowType.Duration) {
+          ArrowType.Duration type = (ArrowType.Duration) reader.getField().getType();
+          // Create the key or value field with the source unit, as the struct lookup does.
+          return (FieldWriter) ((FieldWriter) writer).${uncappedName}(name, type.getUnit());
+        } else {
+          throw new UnsupportedOperationException(
+              "Cannot copy " + reader.getMinorType() + " from a field of type "
+                  + reader.getField().getType());
+        }
+    </#if>
+    <#if minor.class == "FixedSizeBinary">
+      case ${name?upper_case}:
+        if (reader.getField().getType() instanceof ArrowType.FixedSizeBinary) {
+          ArrowType.FixedSizeBinary type = (ArrowType.FixedSizeBinary) reader.getField().getType();
+          // Create the key or value field with the source byte width, as the struct lookup does.
+          return (FieldWriter)
+              ((FieldWriter) writer).${uncappedName}(name, type.getByteWidth());
         } else {
           throw new UnsupportedOperationException(
               "Cannot copy " + reader.getMinorType() + " from a field of type "

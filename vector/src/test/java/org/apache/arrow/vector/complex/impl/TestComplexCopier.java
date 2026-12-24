@@ -22,9 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.DecimalVector;
+import org.apache.arrow.vector.DurationVector;
+import org.apache.arrow.vector.FixedSizeBinaryVector;
 import org.apache.arrow.vector.TimeStampMilliTZVector;
 import org.apache.arrow.vector.TimeStampNanoTZVector;
 import org.apache.arrow.vector.UuidVector;
@@ -40,6 +43,8 @@ import org.apache.arrow.vector.complex.writer.BaseWriter.StructWriter;
 import org.apache.arrow.vector.complex.writer.FieldWriter;
 import org.apache.arrow.vector.extension.UuidType;
 import org.apache.arrow.vector.holders.DecimalHolder;
+import org.apache.arrow.vector.holders.DurationHolder;
+import org.apache.arrow.vector.holders.FixedSizeBinaryHolder;
 import org.apache.arrow.vector.holders.NullableUuidHolder;
 import org.apache.arrow.vector.holders.TimeStampNanoTZHolder;
 import org.apache.arrow.vector.types.TimeUnit;
@@ -1161,6 +1166,242 @@ public class TestComplexCopier {
       to.setValueCount(3);
 
       // validate equals, including the key and value timezones
+      assertEquals(from.getField(), to.getField());
+      assertTrue(VectorEqualsVisitor.vectorEquals(from, to));
+    }
+  }
+
+  @Test
+  public void testCopyListOfDurationVector() {
+    try (ListVector from = ListVector.empty("v", allocator);
+        ListVector to = ListVector.empty("v", allocator)) {
+
+      UnionListWriter listWriter = from.getWriter();
+      listWriter.allocate();
+
+      DurationHolder holder = new DurationHolder();
+      holder.unit = TimeUnit.MICROSECOND;
+      for (int i = 0; i < COUNT; i++) {
+        listWriter.setPosition(i);
+        listWriter.startList();
+        holder.value = i * 1_000L;
+        listWriter.duration().write(holder);
+        if (i % 3 == 0) {
+          listWriter.duration().writeNull();
+        }
+        holder.value = i * 2_000L;
+        listWriter.duration().write(holder);
+        listWriter.endList();
+      }
+      from.setValueCount(COUNT);
+
+      // copy values into an empty target, the way ListVector.copyFrom does
+      for (int i = 0; i < COUNT; i++) {
+        to.copyFromSafe(i, i, from);
+      }
+      to.setValueCount(COUNT);
+
+      // validate equals, including the unit
+      assertEquals(from.getField(), to.getField());
+      assertTrue(VectorEqualsVisitor.vectorEquals(from, to));
+    }
+  }
+
+  @Test
+  public void testCopyListOfFixedSizeBinaryVector() {
+    try (ListVector from = ListVector.empty("v", allocator);
+        ListVector to = ListVector.empty("v", allocator);
+        ArrowBuf buffer = allocator.buffer(4)) {
+
+      UnionListWriter listWriter = from.getWriter();
+      listWriter.allocate();
+
+      FixedSizeBinaryHolder holder = new FixedSizeBinaryHolder();
+      holder.byteWidth = 4;
+      holder.buffer = buffer;
+      for (int i = 0; i < COUNT; i++) {
+        listWriter.setPosition(i);
+        listWriter.startList();
+        buffer.setInt(0, i);
+        listWriter.fixedSizeBinary().write(holder);
+        if (i % 3 == 0) {
+          listWriter.fixedSizeBinary().writeNull();
+        }
+        buffer.setInt(0, i * 2);
+        listWriter.fixedSizeBinary().write(holder);
+        listWriter.endList();
+      }
+      from.setValueCount(COUNT);
+
+      // copy values into an empty target, the way ListVector.copyFrom does
+      for (int i = 0; i < COUNT; i++) {
+        to.copyFromSafe(i, i, from);
+      }
+      to.setValueCount(COUNT);
+
+      // validate equals, including the byte width
+      assertEquals(from.getField(), to.getField());
+      assertTrue(VectorEqualsVisitor.vectorEquals(from, to));
+    }
+  }
+
+  @Test
+  public void testCopyStructOfDurationAndFixedSizeBinaryVector() {
+    try (final StructVector from = StructVector.empty("v", allocator);
+        final StructVector to = StructVector.empty("v", allocator);
+        ArrowBuf buffer = allocator.buffer(4)) {
+
+      from.allocateNewSafe();
+
+      NullableStructWriter structWriter = from.getWriter();
+      DurationHolder durationHolder = new DurationHolder();
+      durationHolder.unit = TimeUnit.NANOSECOND;
+      FixedSizeBinaryHolder binaryHolder = new FixedSizeBinaryHolder();
+      binaryHolder.byteWidth = 4;
+      binaryHolder.buffer = buffer;
+      for (int i = 0; i < COUNT; i++) {
+        structWriter.setPosition(i);
+        structWriter.start();
+        durationHolder.value = i * 1_000_000L;
+        structWriter.duration("d", durationHolder.unit).write(durationHolder);
+        if (i % 3 == 0) {
+          structWriter.fixedSizeBinary("b", binaryHolder.byteWidth).writeNull();
+        } else {
+          buffer.setInt(0, i);
+          structWriter.fixedSizeBinary("b", binaryHolder.byteWidth).write(binaryHolder);
+        }
+        structWriter.end();
+      }
+      from.setValueCount(COUNT);
+
+      // copy values
+      FieldReader in = from.getReader();
+      FieldWriter out = to.getWriter();
+      for (int i = 0; i < COUNT; i++) {
+        in.setPosition(i);
+        out.setPosition(i);
+        ComplexCopier.copy(in, out);
+      }
+      to.setValueCount(COUNT);
+
+      // validate equals, including the unit and the byte width
+      assertEquals(from.getField(), to.getField());
+      assertTrue(VectorEqualsVisitor.vectorEquals(from, to));
+    }
+  }
+
+  @Test
+  public void testCopyStructOfDurationInUnionThrows() {
+    try (final StructVector from = StructVector.empty("v", allocator);
+        final StructVector to = StructVector.empty("v", allocator)) {
+
+      from.allocateNewSafe();
+
+      NullableStructWriter structWriter = from.getWriter();
+      DurationHolder holder = new DurationHolder();
+      holder.unit = TimeUnit.MICROSECOND;
+      holder.value = 1_000L;
+      structWriter.setPosition(0);
+      structWriter.start();
+      structWriter.duration("d", holder.unit).write(holder);
+      structWriter.end();
+      // writing an int to the same field promotes it to a union
+      structWriter.setPosition(1);
+      structWriter.start();
+      structWriter.integer("d").writeInt(1);
+      structWriter.end();
+      from.setValueCount(2);
+
+      FieldReader in = from.getReader();
+      FieldWriter out = to.getWriter();
+      in.setPosition(0);
+      out.setPosition(0);
+      assertThrows(UnsupportedOperationException.class, () -> ComplexCopier.copy(in, out));
+    }
+  }
+
+  @Test
+  public void testCopyStructOfFixedSizeBinaryInUnionThrows() {
+    try (final StructVector from = StructVector.empty("v", allocator);
+        final StructVector to = StructVector.empty("v", allocator);
+        ArrowBuf buffer = allocator.buffer(4)) {
+
+      from.allocateNewSafe();
+
+      NullableStructWriter structWriter = from.getWriter();
+      FixedSizeBinaryHolder holder = new FixedSizeBinaryHolder();
+      holder.byteWidth = 4;
+      holder.buffer = buffer;
+      buffer.setInt(0, 1);
+      structWriter.setPosition(0);
+      structWriter.start();
+      structWriter.fixedSizeBinary("b", holder.byteWidth).write(holder);
+      structWriter.end();
+      // writing an int to the same field promotes it to a union
+      structWriter.setPosition(1);
+      structWriter.start();
+      structWriter.integer("b").writeInt(1);
+      structWriter.end();
+      from.setValueCount(2);
+
+      FieldReader in = from.getReader();
+      FieldWriter out = to.getWriter();
+      in.setPosition(0);
+      out.setPosition(0);
+      assertThrows(UnsupportedOperationException.class, () -> ComplexCopier.copy(in, out));
+    }
+  }
+
+  @Test
+  public void testCopyMapOfFixedSizeBinaryToDurationVector() {
+    try (final MapVector from = MapVector.empty("v", allocator, false);
+        final MapVector to = MapVector.empty("v", allocator, false)) {
+
+      StructVector entries =
+          (StructVector)
+              from.addOrGetVector(FieldType.notNullable(ArrowType.Struct.INSTANCE)).getVector();
+      FixedSizeBinaryVector keys =
+          entries.addOrGet(
+              MapVector.KEY_NAME,
+              FieldType.notNullable(new ArrowType.FixedSizeBinary(2)),
+              FixedSizeBinaryVector.class);
+      DurationVector values =
+          entries.addOrGet(
+              MapVector.VALUE_NAME,
+              FieldType.nullable(new ArrowType.Duration(TimeUnit.MICROSECOND)),
+              DurationVector.class);
+      from.allocateNew();
+
+      // {[1, 1] -> 1000, [2, 2] -> null}
+      int offset = from.startNewValue(0);
+      keys.setSafe(offset, new byte[] {1, 1});
+      values.setSafe(offset, 1_000L);
+      entries.setIndexDefined(offset);
+      keys.setSafe(offset + 1, new byte[] {2, 2});
+      values.setNull(offset + 1);
+      entries.setIndexDefined(offset + 1);
+      from.endValue(0, 2);
+      // null
+      from.setNull(1);
+      // {[3, 3] -> 3000}
+      offset = from.startNewValue(2);
+      keys.setSafe(offset, new byte[] {3, 3});
+      values.setSafe(offset, 3_000L);
+      entries.setIndexDefined(offset);
+      from.endValue(2, 1);
+      from.setValueCount(3);
+
+      // copy values
+      FieldReader in = from.getReader();
+      FieldWriter out = to.getWriter();
+      for (int i = 0; i < 3; i++) {
+        in.setPosition(i);
+        out.setPosition(i);
+        ComplexCopier.copy(in, out);
+      }
+      to.setValueCount(3);
+
+      // validate equals, including the key byte width and the value unit
       assertEquals(from.getField(), to.getField());
       assertTrue(VectorEqualsVisitor.vectorEquals(from, to));
     }
