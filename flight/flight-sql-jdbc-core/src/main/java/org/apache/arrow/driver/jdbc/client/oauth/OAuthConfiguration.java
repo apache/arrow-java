@@ -17,6 +17,7 @@
 package org.apache.arrow.driver.jdbc.client.oauth;
 
 import com.nimbusds.oauth2.sdk.GrantType;
+import io.grpc.ProxyDetector;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.sql.SQLException;
@@ -87,12 +88,27 @@ public class OAuthConfiguration {
    * @throws SQLException if the grant type is not supported or configuration is invalid
    */
   public OAuthTokenProvider createTokenProvider() throws SQLException {
+    return createTokenProvider(null);
+  }
+
+  /**
+   * Creates an OAuthTokenProvider based on the configured grant type, sending the token requests
+   * according to the given proxy detector.
+   *
+   * @param proxyDetector the proxy detector deciding how the token requests reach the token
+   *     endpoint, or null to use the JVM-wide proxy settings
+   * @return the token provider
+   * @throws SQLException if the grant type is not supported or configuration is invalid
+   */
+  public OAuthTokenProvider createTokenProvider(@Nullable ProxyDetector proxyDetector)
+      throws SQLException {
     if (GrantType.CLIENT_CREDENTIALS.equals(grantType)) {
       return OAuthTokenProviders.clientCredentials()
           .tokenUri(tokenUri)
           .clientId(clientId)
           .clientSecret(clientSecret)
           .scope(scope)
+          .proxyDetector(proxyDetector)
           .build();
     } else if (GrantType.TOKEN_EXCHANGE.equals(grantType)) {
       OAuthTokenProviders.TokenExchangeBuilder builder =
@@ -105,7 +121,8 @@ public class OAuthConfiguration {
               .audience(audience)
               .requestedTokenType(requestedTokenType)
               .scope(scope)
-              .resource(resource);
+              .resource(resource)
+              .proxyDetector(proxyDetector);
 
       if (clientId != null && clientSecret != null) {
         builder.clientCredentials(clientId, clientSecret);

@@ -26,6 +26,7 @@ import com.nimbusds.oauth2.sdk.id.ClientID;
 import com.nimbusds.oauth2.sdk.token.TokenTypeURI;
 import com.nimbusds.oauth2.sdk.token.TypelessAccessToken;
 import com.nimbusds.oauth2.sdk.tokenexchange.TokenExchangeGrant;
+import io.grpc.ProxyDetector;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Collections;
@@ -91,6 +92,7 @@ public final class OAuthTokenProviders {
     private @Nullable String clientId;
     private @Nullable String clientSecret;
     private @Nullable String scope;
+    private @Nullable ProxyDetector proxyDetector;
 
     ClientCredentialsBuilder() {}
 
@@ -156,6 +158,18 @@ public final class OAuthTokenProviders {
     }
 
     /**
+     * Sets the {@link ProxyDetector} used to decide whether the token requests are sent through a
+     * proxy (optional). When not set, the JVM-wide proxy settings are used.
+     *
+     * @param proxyDetector the proxy detector, or null to use the JVM-wide proxy settings
+     * @return this builder
+     */
+    public ClientCredentialsBuilder proxyDetector(@Nullable ProxyDetector proxyDetector) {
+      this.proxyDetector = proxyDetector;
+      return this;
+    }
+
+    /**
      * Builds a new ClientCredentialsTokenProvider instance.
      *
      * @return the configured ClientCredentialsTokenProvider
@@ -171,7 +185,10 @@ public final class OAuthTokenProviders {
       if (clientSecret == null) {
         throw new IllegalStateException("clientSecret is required");
       }
-      return new ClientCredentialsTokenProvider(tokenUri, clientId, clientSecret, scope);
+      final ClientCredentialsTokenProvider provider =
+          new ClientCredentialsTokenProvider(tokenUri, clientId, clientSecret, scope);
+      provider.proxyDetector = proxyDetector;
+      return provider;
     }
   }
 
@@ -187,6 +204,7 @@ public final class OAuthTokenProviders {
     private @Nullable Scope scope;
     private @Nullable List<URI> resources;
     private @Nullable ClientAuthentication clientAuth;
+    private @Nullable ProxyDetector proxyDetector;
 
     TokenExchangeBuilder() {}
 
@@ -370,6 +388,18 @@ public final class OAuthTokenProviders {
     }
 
     /**
+     * Sets the {@link ProxyDetector} used to decide whether the token requests are sent through a
+     * proxy (optional). When not set, the JVM-wide proxy settings are used.
+     *
+     * @param proxyDetector the proxy detector, or null to use the JVM-wide proxy settings
+     * @return this builder
+     */
+    public TokenExchangeBuilder proxyDetector(@Nullable ProxyDetector proxyDetector) {
+      this.proxyDetector = proxyDetector;
+      return this;
+    }
+
+    /**
      * Builds a new TokenExchangeTokenProvider instance.
      *
      * @return the configured TokenExchangeTokenProvider
@@ -387,7 +417,10 @@ public final class OAuthTokenProviders {
       }
 
       TokenExchangeGrant grant = createGrant();
-      return new TokenExchangeTokenProvider(tokenUri, grant, clientAuth, scope, resources);
+      final TokenExchangeTokenProvider provider =
+          new TokenExchangeTokenProvider(tokenUri, grant, clientAuth, scope, resources);
+      provider.proxyDetector = proxyDetector;
+      return provider;
     }
 
     private TokenExchangeGrant createGrant() {
