@@ -266,7 +266,8 @@ implements <a href="Consumer.html" title="interface in org.apache.arrow.adapter.
 <div class="horizontal-scroll">
 <div class="member-signature"><span class="modifiers">public</span>&nbsp;<span class="return-type">void</span>&nbsp;<span class="element-name">setPosition</span><wbr><span class="parameters">(int&nbsp;index)</span></div>
 <div class="block"><span class="description-from-type-label">Description copied from interface:&nbsp;<code><a href="Consumer.html#setPosition(int)">Consumer</a></code></span></div>
-<div class="block">Set the position to write value into vector.</div>
+<div class="block">Set the position to write value into vector. Consumers writing to variable-width vectors
+require non-decreasing positions.</div>
 <dl class="notes">
 <dt>Specified by:</dt>
 <dd><code><a href="Consumer.html#setPosition(int)">setPosition</a></code>&nbsp;in interface&nbsp;<code><a href="Consumer.html" title="interface in org.apache.arrow.adapter.avro.consumers">Consumer</a>&lt;<a href="#type-param-T" title="type parameter in BaseAvroConsumer">T</a> extends <a href="../../../../../../../org.apache.arrow.vector/org/apache/arrow/vector/FieldVector.html" title="interface in org.apache.arrow.vector">FieldVector</a>&gt;</code></dd>
