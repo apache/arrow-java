@@ -21,14 +21,22 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.channels.Channels;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 
 /** The JniLoader for C Data Interface API's native implementation. */
 public class JniLoader {
@@ -94,25 +102,39 @@ public class JniLoader {
 
     final String libraryToLoad = name + "/" + getNormalizedArch() + "/" + libraryName;
     try {
-      // Owner-only via Files.createTempFile, and written in place: Files.copy with
-      // REPLACE_EXISTING deletes the file and recreates it with the process umask.
-      File temp =
-          Files.createTempFile(Paths.get(System.getProperty("java.io.tmpdir")), "jnilib-", ".tmp")
-              .toFile();
-      temp.deleteOnExit();
+      final Path temp =
+          Paths.get(System.getProperty("java.io.tmpdir"))
+              .resolve("jnilib-" + UUID.randomUUID() + ".tmp");
+      temp.toFile().deleteOnExit();
       try (final InputStream is =
           JniWrapper.class.getClassLoader().getResourceAsStream(libraryToLoad)) {
         if (is == null) {
           throw new FileNotFoundException(libraryToLoad);
         }
-        try (OutputStream os = Files.newOutputStream(temp.toPath())) {
+        // Create and write through one open: CREATE_NEW (O_EXCL) refuses an existing file or a
+        // symlink, and the new descriptor stays writable whatever mode the umask leaves.
+        try (OutputStream os =
+            Channels.newOutputStream(
+                Files.newByteChannel(
+                    temp,
+                    EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+                    ownerOnly()))) {
           is.transferTo(os);
         }
-        System.load(temp.getAbsolutePath());
+        System.load(temp.toAbsolutePath().toString());
       }
     } catch (IOException e) {
       throw new IllegalStateException("error loading native libraries: " + e);
     }
+  }
+
+  private static FileAttribute<?>[] ownerOnly() {
+    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+      return new FileAttribute<?>[] {
+        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+      };
+    }
+    return new FileAttribute<?>[0];
   }
 
   private String getNormalizedArch() {
