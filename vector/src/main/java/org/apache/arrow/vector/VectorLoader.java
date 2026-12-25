@@ -33,6 +33,7 @@ import org.apache.arrow.vector.complex.LargeListViewVector;
 import org.apache.arrow.vector.complex.ListVector;
 import org.apache.arrow.vector.complex.ListViewVector;
 import org.apache.arrow.vector.complex.NonNullableStructVector;
+import org.apache.arrow.vector.complex.StructVector;
 import org.apache.arrow.vector.complex.UnionVector;
 import org.apache.arrow.vector.compression.CompressionCodec;
 import org.apache.arrow.vector.compression.CompressionUtil;
@@ -209,17 +210,34 @@ public class VectorLoader {
         || vector instanceof BaseLargeVariableWidthVector
         || vector instanceof BaseVariableWidthViewVector) {
       capacity = vector.getValueCapacity();
+    } else if (vector instanceof ListVector) {
+      capacity =
+          Math.min(
+              getValidityValueCapacity(vector),
+              Math.max(vector.getOffsetBuffer().capacity() / ListVector.OFFSET_WIDTH - 1, 0));
+    } else if (vector instanceof LargeListVector) {
+      capacity =
+          Math.min(
+              getValidityValueCapacity(vector),
+              Math.max(vector.getOffsetBuffer().capacity() / LargeListVector.OFFSET_WIDTH - 1, 0));
     } else if (vector instanceof ListViewVector) {
       capacity =
           Math.min(
-              vector.getOffsetBuffer().capacity() / ListViewVector.OFFSET_WIDTH,
-              ((ListViewVector) vector).getSizeBuffer().capacity() / ListViewVector.SIZE_WIDTH);
+              getValidityValueCapacity(vector),
+              Math.min(
+                  vector.getOffsetBuffer().capacity() / ListViewVector.OFFSET_WIDTH,
+                  ((ListViewVector) vector).getSizeBuffer().capacity()
+                      / ListViewVector.SIZE_WIDTH));
     } else if (vector instanceof LargeListViewVector) {
       capacity =
           Math.min(
-              vector.getOffsetBuffer().capacity() / LargeListViewVector.OFFSET_WIDTH,
-              ((LargeListViewVector) vector).getSizeBuffer().capacity()
-                  / LargeListViewVector.SIZE_WIDTH);
+              getValidityValueCapacity(vector),
+              Math.min(
+                  vector.getOffsetBuffer().capacity() / LargeListViewVector.OFFSET_WIDTH,
+                  ((LargeListViewVector) vector).getSizeBuffer().capacity()
+                      / LargeListViewVector.SIZE_WIDTH));
+    } else if (vector instanceof FixedSizeListVector || vector instanceof StructVector) {
+      capacity = getValidityValueCapacity(vector);
     } else if (vector instanceof UnionVector) {
       capacity = ((UnionVector) vector).getTypeBuffer().capacity();
     } else if (vector instanceof DenseUnionVector) {
@@ -228,10 +246,15 @@ public class VectorLoader {
               ((DenseUnionVector) vector).getTypeBuffer().capacity(),
               vector.getOffsetBuffer().capacity() / DenseUnionVector.OFFSET_WIDTH);
     } else {
-      // The offsets of a list are checked with its child. The others have no buffer of values.
+      // The others, such as NonNullableStructVector, have no buffers of their own.
       return Integer.MAX_VALUE;
     }
     return (int) Math.min(capacity, Integer.MAX_VALUE);
+  }
+
+  /** Setting the value count of a vector also grows its validity buffer. */
+  private static long getValidityValueCapacity(FieldVector vector) {
+    return vector.getValidityBuffer().capacity() * 8;
   }
 
   /**
