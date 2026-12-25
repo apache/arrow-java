@@ -20,15 +20,19 @@ import static java.util.Arrays.asList;
 import static org.apache.arrow.vector.BitVectorHelper.getValidityBufferSizeFromCount;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.vector.complex.LargeListVector;
+import org.apache.arrow.vector.complex.ListVector;
 import org.apache.arrow.vector.complex.NonNullableStructVector;
 import org.apache.arrow.vector.complex.impl.ComplexWriterImpl;
 import org.apache.arrow.vector.complex.reader.FieldReader;
@@ -39,6 +43,7 @@ import org.apache.arrow.vector.complex.writer.BigIntWriter;
 import org.apache.arrow.vector.complex.writer.IntWriter;
 import org.apache.arrow.vector.ipc.message.ArrowFieldNode;
 import org.apache.arrow.vector.ipc.message.ArrowRecordBatch;
+import org.apache.arrow.vector.types.UnionMode;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.FieldType;
@@ -46,6 +51,9 @@ import org.apache.arrow.vector.types.pojo.Schema;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class TestVectorUnloadLoad {
 
@@ -284,6 +292,283 @@ public class TestVectorUnloadLoad {
       for (ArrowBuf arrowBuf : values) {
         arrowBuf.getReferenceManager().release();
       }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 5, 1 << 27})
+  public void testLoadListWithInvalidLastOffset(int lastOffset) {
+    try (ListVector list = ListVector.empty("list", allocator)) {
+      list.addOrGetVector(FieldType.nullable(new ArrowType.Int(32, true)));
+      IntVector values = (IntVector) list.getDataVector();
+      for (int i = 0; i < 4; i++) {
+        values.setSafe(i, i);
+      }
+      list.startNewValue(0);
+      list.endValue(0, 1);
+      list.startNewValue(1);
+      list.endValue(1, 3);
+      list.setValueCount(2);
+
+      assertLoadFails(list, offsets -> offsets.setInt(2 * ListVector.OFFSET_WIDTH, lastOffset));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {-1, 5, 1 << 27, 1L << 32})
+  public void testLoadLargeListWithInvalidLastOffset(long lastOffset) {
+    try (LargeListVector list = LargeListVector.empty("list", allocator)) {
+      list.addOrGetVector(FieldType.nullable(new ArrowType.Int(32, true)));
+      IntVector values = (IntVector) list.getDataVector();
+      for (int i = 0; i < 4; i++) {
+        values.setSafe(i, i);
+      }
+      list.startNewValue(0);
+      list.endValue(0, 1);
+      list.startNewValue(1);
+      list.endValue(1, 3);
+      list.setValueCount(2);
+
+      assertLoadFails(
+          list, offsets -> offsets.setLong(2 * LargeListVector.OFFSET_WIDTH, lastOffset));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 1, 1 << 27})
+  public void testLoadEmptyListWithInvalidOffset(int offset) {
+    assertEmptyListLoadFails(
+        new ArrowType.List(), ListVector.OFFSET_WIDTH, offsets -> offsets.setInt(0, offset));
+  }
+
+  @ParameterizedTest
+  @ValueSource(longs = {-1, 1, 1 << 27, 1L << 32})
+  public void testLoadEmptyLargeListWithInvalidOffset(long offset) {
+    assertEmptyListLoadFails(
+        new ArrowType.LargeList(),
+        LargeListVector.OFFSET_WIDTH,
+        offsets -> offsets.setLong(0, offset));
+  }
+
+  /** Loads a batch of 3 rows whose list node has length 0, first without offsets. */
+  private void assertEmptyListLoadFails(
+      ArrowType listType, long offsetWidth, Consumer<ArrowBuf> setOffset) {
+    Field item = Field.nullable("item", new ArrowType.Int(32, true));
+    Field list = new Field("list", FieldType.nullable(listType), Collections.singletonList(item));
+    Schema schema = new Schema(Collections.singletonList(list));
+    List<ArrowFieldNode> nodes = asList(new ArrowFieldNode(0, 0), new ArrowFieldNode(0, 0));
+    try (BufferAllocator loadAllocator = allocator.newChildAllocator("load", 0, 1 << 20);
+        ArrowBuf empty = allocator.getEmpty();
+        ArrowBuf offsets = allocator.buffer(offsetWidth);
+        VectorSchemaRoot target = VectorSchemaRoot.create(schema, loadAllocator)) {
+      try (ArrowRecordBatch batch =
+          new ArrowRecordBatch(3, nodes, asList(empty, empty, empty, empty))) {
+        new VectorLoader(target).load(batch);
+        assertEquals(3, target.getRowCount());
+        assertEquals(
+            0,
+            ((FieldVector) target.getVector("list"))
+                .getChildrenFromFields()
+                .get(0)
+                .getValueCount());
+      }
+
+      setOffset.accept(offsets);
+      offsets.writerIndex(offsetWidth);
+      try (ArrowRecordBatch batch =
+          new ArrowRecordBatch(3, nodes, asList(empty, offsets, empty, empty))) {
+        IllegalArgumentException e =
+            assertThrows(
+                IllegalArgumentException.class, () -> new VectorLoader(target).load(batch));
+        assertTrue(e.getMessage().contains("last offset"), e.getMessage());
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 11})
+  public void testLoadListWithShortOffsetBuffer(int size) {
+    assertShortOffsetBufferFails(new ArrowType.List(), size);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 23})
+  public void testLoadLargeListWithShortOffsetBuffer(int size) {
+    assertShortOffsetBufferFails(new ArrowType.LargeList(), size);
+  }
+
+  /** Loads 2 lists with an offset buffer that is too small for 3 offsets. */
+  private void assertShortOffsetBufferFails(ArrowType listType, int size) {
+    Field item = Field.nullable("item", new ArrowType.Int(32, true));
+    Field list = new Field("list", FieldType.nullable(listType), Collections.singletonList(item));
+    List<ArrowFieldNode> nodes = asList(new ArrowFieldNode(2, 0), new ArrowFieldNode(0, 0));
+    try (BufferAllocator loadAllocator = allocator.newChildAllocator("load", 0, 1 << 20);
+        ArrowBuf empty = allocator.getEmpty();
+        ArrowBuf buffer = allocator.buffer(32);
+        VectorSchemaRoot target =
+            VectorSchemaRoot.create(new Schema(Collections.singletonList(list)), loadAllocator)) {
+      buffer.setZero(0, buffer.capacity());
+      ArrowBuf offsets = buffer.slice(0, size);
+      offsets.writerIndex(size);
+      try (ArrowRecordBatch batch =
+          new ArrowRecordBatch(2, nodes, asList(empty, offsets, empty, empty))) {
+        IllegalArgumentException e =
+            assertThrows(
+                IllegalArgumentException.class, () -> new VectorLoader(target).load(batch));
+        assertTrue(e.getMessage().contains("must hold 3 offsets"), e.getMessage());
+      }
+    }
+  }
+
+  /**
+   * Types whose vectors would grow to the child length of {@link
+   * #testLoadListWithWrongChildLength}.
+   */
+  private static List<Field> childFields() {
+    Field value = Field.nullable("value", new ArrowType.Int(32, true));
+    int[] typeIds = {0};
+    return asList(
+        value,
+        Field.nullable("bool", new ArrowType.Bool()),
+        Field.nullable("fixed", new ArrowType.FixedSizeBinary(3)),
+        Field.nullable("string", new ArrowType.Utf8()),
+        Field.nullable("largeString", new ArrowType.LargeUtf8()),
+        Field.nullable("view", new ArrowType.Utf8View()),
+        nested("list", new ArrowType.List(), value),
+        nested("largeList", new ArrowType.LargeList(), value),
+        nested("listView", new ArrowType.ListView(), value),
+        nested("largeListView", new ArrowType.LargeListView(), value),
+        nested("fixedSizeList", new ArrowType.FixedSizeList(2), value),
+        nested("struct", new ArrowType.Struct(), value),
+        nested("sparse", new ArrowType.Union(UnionMode.Sparse, typeIds), value),
+        nested("dense", new ArrowType.Union(UnionMode.Dense, typeIds), value),
+        nested(
+            "nestedStruct",
+            new ArrowType.Struct(),
+            nested("inner", new ArrowType.FixedSizeList(2), value)));
+  }
+
+  private static Field nested(String name, ArrowType type, Field child) {
+    return new Field(name, FieldType.nullable(type), Collections.singletonList(child));
+  }
+
+  /** Raises the last offset together with the lengths of the child nodes. */
+  @ParameterizedTest
+  @MethodSource("childFields")
+  public void testLoadListWithWrongChildLength(Field child) {
+    int length = 1 << 20;
+    Schema schema =
+        new Schema(Collections.singletonList(nested("list", new ArrowType.List(), child)));
+    try (BufferAllocator loadAllocator = allocator.newChildAllocator("load", 0, 1 << 20);
+        VectorSchemaRoot source = VectorSchemaRoot.create(schema, allocator);
+        VectorSchemaRoot target = VectorSchemaRoot.create(schema, loadAllocator)) {
+      // One list of two child values, all null
+      ListVector list = (ListVector) source.getVector("list");
+      list.allocateNew();
+      list.startNewValue(0);
+      list.getDataVector().setValueCount(2);
+      list.endValue(0, 2);
+      source.setRowCount(1);
+      try (ArrowRecordBatch batch = new VectorUnloader(source).getRecordBatch()) {
+        new VectorLoader(target).load(batch);
+        assertEquals(2, ((ListVector) target.getVector("list")).getDataVector().getValueCount());
+
+        batch.getBuffers().get(1).setInt(ListVector.OFFSET_WIDTH, length);
+        List<ArrowFieldNode> nodes = new ArrayList<>(batch.getNodes());
+        for (int i = 1; i < nodes.size(); i++) {
+          nodes.set(i, new ArrowFieldNode(length, 0));
+        }
+        try (ArrowRecordBatch changed =
+            new ArrowRecordBatch(
+                1,
+                nodes,
+                batch.getBuffers(),
+                batch.getBodyCompression(),
+                batch.getVariadicBufferCounts(),
+                false)) {
+          IllegalArgumentException e =
+              assertThrows(
+                  IllegalArgumentException.class, () -> new VectorLoader(target).load(changed));
+          assertTrue(e.getMessage().contains("must"), e.getMessage());
+        }
+      }
+    }
+  }
+
+  /** Nested types that have a validity buffer. */
+  private static List<Field> nestedFieldsWithValidity() {
+    Field value = Field.nullable("value", new ArrowType.Int(32, true));
+    Field entries =
+        new Field(
+            "entries",
+            FieldType.notNullable(new ArrowType.Struct()),
+            asList(Field.notNullable("key", new ArrowType.Int(32, true)), value));
+    return asList(
+        nested("list", new ArrowType.List(), value),
+        nested("largeList", new ArrowType.LargeList(), value),
+        nested("map", new ArrowType.Map(false), entries),
+        nested("listView", new ArrowType.ListView(), value),
+        nested("largeListView", new ArrowType.LargeListView(), value),
+        nested("emptyFixedSizeList", new ArrowType.FixedSizeList(0), value),
+        nested("fixedSizeList", new ArrowType.FixedSizeList(2), value),
+        nested("struct", new ArrowType.Struct(), value));
+  }
+
+  /** The child has room for all its values, except in its 1-byte validity buffer. */
+  @ParameterizedTest
+  @MethodSource("nestedFieldsWithValidity")
+  public void testLoadListWithShortChildValidityBuffer(Field child) {
+    int length = 1 << 16;
+    Schema schema =
+        new Schema(Collections.singletonList(nested("list", new ArrowType.List(), child)));
+    try (BufferAllocator loadAllocator = allocator.newChildAllocator("load", 0, 1 << 21);
+        VectorSchemaRoot source = VectorSchemaRoot.create(schema, allocator);
+        VectorSchemaRoot target = VectorSchemaRoot.create(schema, loadAllocator)) {
+      // One list of null values
+      ListVector list = (ListVector) source.getVector("list");
+      list.allocateNew();
+      list.startNewValue(0);
+      list.getDataVector().setValueCount(length);
+      list.endValue(0, length);
+      source.setRowCount(1);
+      try (ArrowRecordBatch batch = new VectorUnloader(source).getRecordBatch()) {
+        new VectorLoader(target).load(batch);
+        assertEquals(
+            length, ((ListVector) target.getVector("list")).getDataVector().getValueCount());
+
+        List<ArrowBuf> buffers = new ArrayList<>(batch.getBuffers());
+        ArrowBuf validity = buffers.get(2).slice(0, 1);
+        validity.writerIndex(1);
+        buffers.set(2, validity);
+        try (ArrowRecordBatch changed = new ArrowRecordBatch(1, batch.getNodes(), buffers)) {
+          IllegalArgumentException e =
+              assertThrows(
+                  IllegalArgumentException.class, () -> new VectorLoader(target).load(changed));
+          assertTrue(e.getMessage().contains("number of values of its child, 8,"), e.getMessage());
+
+          // A byte holds the validity of 8 values.
+          batch.getBuffers().get(1).setInt(ListVector.OFFSET_WIDTH, 8);
+          new VectorLoader(target).load(changed);
+          assertEquals(8, ((ListVector) target.getVector("list")).getDataVector().getValueCount());
+        }
+      }
+    }
+  }
+
+  /** Checks that a batch with changed offsets is rejected before the child vector grows. */
+  private void assertLoadFails(FieldVector list, Consumer<ArrowBuf> changeOffsets) {
+    Schema schema = new Schema(Collections.singletonList(list.getField()));
+    try (BufferAllocator loadAllocator = allocator.newChildAllocator("load", 0, 1 << 20);
+        VectorSchemaRoot source = new VectorSchemaRoot(Collections.singletonList(list));
+        ArrowRecordBatch batch = new VectorUnloader(source).getRecordBatch();
+        VectorSchemaRoot target = VectorSchemaRoot.create(schema, loadAllocator)) {
+      new VectorLoader(target).load(batch);
+      assertEquals(list.getObject(1), target.getVector("list").getObject(1));
+
+      changeOffsets.accept(batch.getBuffers().get(1));
+      IllegalArgumentException e =
+          assertThrows(IllegalArgumentException.class, () -> new VectorLoader(target).load(batch));
+      assertTrue(e.getMessage().contains("last offset"), e.getMessage());
     }
   }
 
