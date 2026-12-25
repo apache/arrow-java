@@ -21,8 +21,16 @@ import static java.util.UUID.randomUUID;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.channels.Channels;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.EnumSet;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -90,33 +98,42 @@ class JniLoader {
   private static File moveFileFromJarToTemp(
       final String tmpDir, String libraryToLoad, String libraryName)
       throws IOException, GandivaException {
-    final File temp = setupFile(tmpDir, libraryName);
+    final Path temp = setupFile(tmpDir, libraryName);
     try (final InputStream is =
         JniLoader.class.getClassLoader().getResourceAsStream(libraryToLoad)) {
       if (is == null) {
         throw new GandivaException(libraryToLoad + " was not found inside JAR.");
       } else {
-        Files.copy(is, temp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        // Create and write through one open: CREATE_NEW (O_EXCL) refuses an existing file or a
+        // symlink, and the new descriptor stays writable whatever mode the umask leaves.
+        try (OutputStream os =
+            Channels.newOutputStream(
+                Files.newByteChannel(
+                    temp,
+                    EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+                    ownerOnly()))) {
+          is.transferTo(os);
+        }
       }
     }
+    return temp.toFile();
+  }
+
+  private static Path setupFile(String tmpDir, String libraryToLoad) {
+    // accommodate multiple processes running with gandiva jar.
+    // length should be ok since uuid is only 36 characters.
+    final Path temp = Paths.get(tmpDir).resolve(libraryToLoad + randomUUID());
+    temp.toFile().deleteOnExit();
     return temp;
   }
 
-  private static File setupFile(String tmpDir, String libraryToLoad)
-      throws IOException, GandivaException {
-    // accommodate multiple processes running with gandiva jar.
-    // length should be ok since uuid is only 36 characters.
-    final String randomizeFileName = libraryToLoad + randomUUID();
-    final File temp = new File(tmpDir, randomizeFileName);
-    if (temp.exists() && !temp.delete()) {
-      throw new GandivaException(
-          "File: " + temp.getAbsolutePath() + " already exists and cannot be removed.");
+  private static FileAttribute<?>[] ownerOnly() {
+    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+      return new FileAttribute<?>[] {
+        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+      };
     }
-    if (!temp.createNewFile()) {
-      throw new GandivaException("File: " + temp.getAbsolutePath() + " could not be created.");
-    }
-    temp.deleteOnExit();
-    return temp;
+    return new FileAttribute<?>[0];
   }
 
   /** Returns the jni wrapper. */
