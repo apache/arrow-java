@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.regex.Pattern;
 import org.apache.arrow.util.VisibleForTesting;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
@@ -35,6 +36,13 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  * common request/response handling.
  */
 public abstract class AbstractOAuthTokenProvider implements OAuthTokenProvider {
+  /**
+   * Matches an address in 127.0.0.0/8, so a host named "127.0.0.1.example.com" does not pass for
+   * one.
+   */
+  private static final Pattern IPV4_LOOPBACK =
+      Pattern.compile("127(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}");
+
   protected static final int EXPIRATION_BUFFER_SECONDS = 30;
   protected static final int DEFAULT_EXPIRATION_SECONDS = 3600;
 
@@ -74,6 +82,7 @@ public abstract class AbstractOAuthTokenProvider implements OAuthTokenProvider {
   protected TokenInfo fetchNewToken() throws SQLException {
     try {
       TokenRequest request = buildTokenRequest();
+      checkTokenEndpointIsSecure(request.getEndpointURI());
       TokenResponse response = TokenResponse.parse(request.toHTTPRequest().send());
 
       if (!response.indicatesSuccess()) {
@@ -97,6 +106,40 @@ public abstract class AbstractOAuthTokenProvider implements OAuthTokenProvider {
     } catch (IOException e) {
       throw new SQLException("Failed to send OAuth token request", e);
     }
+  }
+
+  /**
+   * Rejects a token endpoint that is not reached over TLS, as RFC 6749 Section 3.2 requires. A
+   * loopback endpoint is allowed, since nothing leaves the machine.
+   *
+   * @param tokenUri the endpoint of the request about to be sent
+   * @throws SQLException if the endpoint would carry the credentials in cleartext
+   */
+  private static void checkTokenEndpointIsSecure(URI tokenUri) throws SQLException {
+    final String scheme = tokenUri.getScheme();
+    if ("https".equalsIgnoreCase(scheme)) {
+      return;
+    }
+    if ("http".equalsIgnoreCase(scheme) && isLoopbackHost(tokenUri.getHost())) {
+      return;
+    }
+    throw new SQLException(
+        "OAuth token endpoint must use https, or http on a loopback host: " + tokenUri);
+  }
+
+  private static boolean isLoopbackHost(final @Nullable String host) {
+    if (host == null) {
+      return false;
+    }
+    // URI.getHost keeps the brackets around an IPv6 literal.
+    final String bare =
+        host.length() > 1 && host.charAt(0) == '[' && host.charAt(host.length() - 1) == ']'
+            ? host.substring(1, host.length() - 1)
+            : host;
+    return bare.equalsIgnoreCase("localhost")
+        || bare.equals("::1")
+        || bare.equals("0:0:0:0:0:0:0:1")
+        || IPV4_LOOPBACK.matcher(bare).matches();
   }
 
   /**
