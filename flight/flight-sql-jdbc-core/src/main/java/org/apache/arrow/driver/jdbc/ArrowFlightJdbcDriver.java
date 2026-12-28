@@ -88,6 +88,16 @@ public class ArrowFlightJdbcDriver extends UnregisteredDriver {
 
   ArrowFlightConnection connect(final String url, final Properties info, final int timeoutSeconds)
       throws SQLException {
+    return connect(url, info, timeoutSeconds, null, null);
+  }
+
+  ArrowFlightConnection connect(
+      final String url,
+      final Properties info,
+      final int timeoutSeconds,
+      final String username,
+      final String password)
+      throws SQLException {
     final Properties properties = new Properties(info);
     if (info != null) {
       properties.putAll(info);
@@ -100,6 +110,13 @@ public class ArrowFlightJdbcDriver extends UnregisteredDriver {
       }
       final Map<Object, Object> propertiesFromUrl = maybeProperties.get();
       properties.putAll(propertiesFromUrl);
+    }
+
+    if (username != null) {
+      properties.put(ArrowFlightConnectionProperty.USER.camelName(), username);
+    }
+    if (password != null) {
+      properties.put(ArrowFlightConnectionProperty.PASSWORD.camelName(), password);
     }
 
     final Properties connectionProperties = lowerCasePropertyKeys(properties);

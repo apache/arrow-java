@@ -346,4 +346,33 @@ public class ArrowFlightJdbcConnectionPoolDataSourceTest {
       server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
     }
   }
+
+  @Test
+  public void testPooledConnectionCredentialsOverrideUrlCredentials() throws Exception {
+    final int port = FLIGHT_SERVER_TEST_EXTENSION.getPort();
+    final Properties properties = new Properties();
+    properties.put("host", "localhost");
+    properties.put("port", port);
+    properties.put("useEncryption", false);
+    properties.setProperty(
+        "url",
+        "jdbc:arrow-flight-sql://localhost:"
+            + port
+            + "/?useEncryption=false&user=invalid&password=invalid");
+
+    try (ArrowFlightJdbcConnectionPoolDataSource poolDataSource =
+        ArrowFlightJdbcConnectionPoolDataSource.createNewDataSource(properties)) {
+      final PooledConnection pooledConnection =
+          poolDataSource.getPooledConnection("user2", "pass2");
+      try {
+        try (Connection connection = pooledConnection.getConnection();
+            Statement statement = connection.createStatement();
+            ResultSet resultSet = statement.executeQuery(SELECT_QUERY)) {
+          assertTrue(resultSet.next());
+        }
+      } finally {
+        pooledConnection.close();
+      }
+    }
+  }
 }
