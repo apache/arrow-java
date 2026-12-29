@@ -35,6 +35,8 @@ import org.apache.calcite.avatica.Meta.StatementType;
 /** A SQL statement for querying data from an Arrow Flight server. */
 public class ArrowFlightStatement extends AvaticaStatement implements ArrowFlightInfoStatement {
 
+  private ArrowFlightPreparedStatement activePreparedStatement;
+
   ArrowFlightStatement(
       final ArrowFlightConnection connection,
       final StatementHandle handle,
@@ -47,10 +49,32 @@ public class ArrowFlightStatement extends AvaticaStatement implements ArrowFligh
 
   @Override
   protected void close_() {
+    RuntimeException closeFailure = null;
+    final ArrowFlightPreparedStatement activeStatement = activePreparedStatement;
+    activePreparedStatement = null;
+
     try {
       super.close_();
+    } catch (final RuntimeException e) {
+      closeFailure = e;
+    }
+
+    try {
+      if (activeStatement != null) {
+        activeStatement.closePreparedResources();
+      }
+    } catch (final RuntimeException e) {
+      if (closeFailure == null) {
+        closeFailure = e;
+      } else {
+        closeFailure.addSuppressed(e);
+      }
     } finally {
       ((ArrowFlightConnection) connection).unregisterStatementOwner(this);
+    }
+
+    if (closeFailure != null) {
+      throw closeFailure;
     }
   }
 
@@ -65,13 +89,19 @@ public class ArrowFlightStatement extends AvaticaStatement implements ArrowFligh
       final int maxRowsInFirstFrame,
       final PrepareCallback callback)
       throws SQLException {
-    // Keep Avatica Statement.execute(String) behavior: Avatica calls Meta.prepareAndExecute,
-    // which resolves to this statement hook.
-    return ArrowFlightPreparedStatement.builder(getConnection())
-        .withQuery(query)
-        .withExistingStatement(this)
-        .build()
-        .prepareAndExecuteInternal(callback);
+    final ArrowFlightPreparedStatement previousStatement = activePreparedStatement;
+    activePreparedStatement = null;
+    if (previousStatement != null) {
+      previousStatement.closePreparedResources();
+    }
+
+    activePreparedStatement =
+        ArrowFlightPreparedStatement.builder(getConnection())
+            .withQuery(query)
+            .withExistingStatement(this)
+            .build();
+
+    return activePreparedStatement.prepareAndExecuteInternal(callback);
   }
 
   @Override
@@ -115,12 +145,15 @@ public class ArrowFlightStatement extends AvaticaStatement implements ArrowFligh
       return null;
     }
 
-    // A Statement handle can point to either this direct statement instance or a prepared
-    // statement instance created by Avatica Statement.execute(String) through
-    // Meta.prepareAndExecute.
+    if (activePreparedStatement != null) {
+      final FlightInfo flightInfo = activePreparedStatement.executeFlightInfoQuery();
+      updateSignatureColumnsFromFlightInfo(signature, flightInfo);
+      return flightInfo;
+    }
+
+    // A Statement handle can point to a prepared statement implementation in the statement map.
     final AvaticaStatement currentStatement = connection.statementMap.get(handle.id);
     if (currentStatement instanceof ArrowFlightPreparedStatement) {
-      // Prepared path: reuse the current statement implementation associated with the handle.
       final FlightInfo flightInfo =
           ((ArrowFlightPreparedStatement) currentStatement).executeFlightInfoQuery();
       updateSignatureColumnsFromFlightInfo(signature, flightInfo);
@@ -183,13 +216,17 @@ public class ArrowFlightStatement extends AvaticaStatement implements ArrowFligh
 
   private void switchToDirectStatementMode() throws SQLException {
     final ArrowFlightConnection connection = getConnection();
+    final ArrowFlightPreparedStatement previousStatement = activePreparedStatement;
+    activePreparedStatement = null;
+    if (previousStatement != null) {
+      previousStatement.closePreparedResources();
+    }
+
     final AvaticaStatement existingStatement = connection.statementMap.get(handle.id);
     if (existingStatement == this) {
       return;
     }
     if (existingStatement instanceof ArrowFlightPreparedStatement) {
-      // Release resources from previously attached statement implementation before switching back
-      // to direct statement mode for executeQuery/executeUpdate.
       ((ArrowFlightPreparedStatement) existingStatement).closePreparedResources();
     }
     connection.statementMap.put(handle.id, this);

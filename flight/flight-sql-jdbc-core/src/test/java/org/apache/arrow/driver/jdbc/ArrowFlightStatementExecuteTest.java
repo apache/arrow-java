@@ -200,6 +200,42 @@ public class ArrowFlightStatementExecuteTest {
   }
 
   @Test
+  public void testExecuteMultipleTimesClosesPreviousPreparedStatement() throws SQLException {
+    PRODUCER.clearActionTypeCounter();
+
+    assertThat(statement.execute(SAMPLE_QUERY_CMD), is(true));
+    assertThat(
+        PRODUCER
+            .getActionTypeCounter()
+            .getOrDefault(FlightSqlUtils.FLIGHT_SQL_CREATE_PREPARED_STATEMENT.getType(), 0),
+        is(1));
+    assertThat(
+        PRODUCER
+            .getActionTypeCounter()
+            .getOrDefault(FlightSqlUtils.FLIGHT_SQL_CLOSE_PREPARED_STATEMENT.getType(), 0),
+        is(0));
+
+    assertThat(statement.execute(SAMPLE_QUERY_CMD), is(true));
+    assertThat(
+        PRODUCER
+            .getActionTypeCounter()
+            .getOrDefault(FlightSqlUtils.FLIGHT_SQL_CREATE_PREPARED_STATEMENT.getType(), 0),
+        is(2));
+    assertThat(
+        PRODUCER
+            .getActionTypeCounter()
+            .getOrDefault(FlightSqlUtils.FLIGHT_SQL_CLOSE_PREPARED_STATEMENT.getType(), 0),
+        is(1));
+
+    statement.close();
+    assertThat(
+        PRODUCER
+            .getActionTypeCounter()
+            .getOrDefault(FlightSqlUtils.FLIGHT_SQL_CLOSE_PREPARED_STATEMENT.getType(), 0),
+        is(2));
+  }
+
+  @Test
   public void testExecuteQueryReplacesResultSetAndRemainsConnectionOwned() throws SQLException {
     assertThat(statement.execute(SAMPLE_QUERY_CMD), is(true));
     final ResultSet previousResultSet = statement.getResultSet();
