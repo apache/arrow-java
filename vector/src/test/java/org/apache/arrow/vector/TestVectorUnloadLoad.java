@@ -18,6 +18,7 @@ package org.apache.arrow.vector;
 
 import static java.util.Arrays.asList;
 import static org.apache.arrow.vector.BitVectorHelper.getValidityBufferSizeFromCount;
+import static org.apache.arrow.vector.testing.ValueVectorDataPopulator.setVector;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -29,6 +30,8 @@ import java.util.List;
 import org.apache.arrow.memory.ArrowBuf;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.vector.complex.LargeListVector;
+import org.apache.arrow.vector.complex.ListVector;
 import org.apache.arrow.vector.complex.NonNullableStructVector;
 import org.apache.arrow.vector.complex.impl.ComplexWriterImpl;
 import org.apache.arrow.vector.complex.reader.FieldReader;
@@ -117,6 +120,34 @@ public class TestVectorUnloadLoad {
           bigIntReader.setPosition(i);
           assertEquals(i, bigIntReader.readLong().longValue());
         }
+      }
+    }
+  }
+
+  @Test
+  public void testLoadListBuffers() {
+    try (ListVector list = ListVector.empty("list", allocator)) {
+      setVector(list, asList(1, 2), null, asList());
+      checkListBuffers(list);
+    }
+  }
+
+  @Test
+  public void testLoadLargeListBuffers() {
+    try (LargeListVector list = LargeListVector.empty("list", allocator)) {
+      setVector(list, asList(1, 2), null, asList());
+      checkListBuffers(list);
+    }
+  }
+
+  private void checkListBuffers(FieldVector list) {
+    Schema schema = new Schema(asList(list.getField()));
+    List<ArrowFieldNode> nodes = asList(new ArrowFieldNode(3, 1), new ArrowFieldNode(2, 0));
+    try (ArrowRecordBatch batch = new ArrowRecordBatch(3, nodes, asList(list.getBuffers(false)));
+        VectorSchemaRoot root = VectorSchemaRoot.create(schema, allocator)) {
+      new VectorLoader(root).load(batch);
+      for (int i = 0; i < list.getValueCount(); i++) {
+        assertEquals(list.getObject(i), root.getVector(0).getObject(i));
       }
     }
   }
