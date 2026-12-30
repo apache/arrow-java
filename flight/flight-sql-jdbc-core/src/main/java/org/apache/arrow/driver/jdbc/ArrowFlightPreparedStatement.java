@@ -129,8 +129,9 @@ public class ArrowFlightPreparedStatement extends AvaticaPreparedStatement
       } else {
         closeFailure.addSuppressed(e);
       }
+    } finally {
+      ((ArrowFlightConnection) connection).unregisterStatementOwner(this);
     }
-    ((ArrowFlightConnection) connection).unregisterStatementOwner(this);
     if (closeFailure != null) {
       throw closeFailure;
     }

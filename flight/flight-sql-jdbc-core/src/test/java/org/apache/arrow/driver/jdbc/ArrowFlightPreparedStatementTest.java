@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.TimeZone;
 import org.apache.arrow.driver.jdbc.utils.CoreMockedSqlProducers;
 import org.apache.arrow.driver.jdbc.utils.MockFlightSqlProducer;
+import org.apache.arrow.flight.CallStatus;
 import org.apache.arrow.flight.FlightRuntimeException;
 import org.apache.arrow.flight.sql.FlightSqlUtils;
 import org.apache.arrow.memory.BufferAllocator;
@@ -234,6 +235,25 @@ public class ArrowFlightPreparedStatementTest {
           PRODUCER
               .getActionTypeCounter()
               .getOrDefault(FlightSqlUtils.FLIGHT_SQL_CLOSE_PREPARED_STATEMENT.getType(), 0));
+    }
+  }
+
+  @Test
+  public void testCloseFailureUnregistersPreparedStatementOwner() throws SQLException {
+    try (final ArrowFlightConnection localConnection =
+        (ArrowFlightConnection) FLIGHT_SERVER_TEST_EXTENSION.getConnection(false)) {
+      final PreparedStatement preparedStatement =
+          localConnection.prepareStatement(CoreMockedSqlProducers.LEGACY_REGULAR_SQL_CMD);
+      assertTrue(localConnection.isStatementOwner(preparedStatement));
+
+      PRODUCER.setClosePreparedStatementFailure(
+          CallStatus.INTERNAL.withDescription("Prepared statement close failed"));
+      try {
+        assertThrows(SQLException.class, preparedStatement::close);
+        assertFalse(localConnection.isStatementOwner(preparedStatement));
+      } finally {
+        PRODUCER.setClosePreparedStatementFailure(null);
+      }
     }
   }
 
