@@ -21,10 +21,26 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.function.BiFunction;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.memory.util.Float16;
+import org.apache.arrow.vector.FieldVector;
 import org.apache.arrow.vector.Float2Vector;
+import org.apache.arrow.vector.IntVector;
+import org.apache.arrow.vector.VarBinaryVector;
+import org.apache.arrow.vector.complex.FixedSizeListVector;
+import org.apache.arrow.vector.complex.ListVector;
+import org.apache.arrow.vector.complex.MapVector;
+import org.apache.arrow.vector.complex.RunEndEncodedVector;
+import org.apache.arrow.vector.complex.StructVector;
+import org.apache.arrow.vector.types.FloatingPointPrecision;
+import org.apache.arrow.vector.types.pojo.ArrowType;
+import org.apache.arrow.vector.types.pojo.Field;
+import org.apache.arrow.vector.types.pojo.FieldType;
 import org.junit.jupiter.api.Test;
 
 public class TestValidator {
@@ -123,6 +139,193 @@ public class TestValidator {
           assertThrows(
               IllegalArgumentException.class, () -> Validator.compareFieldVectors(left, right));
       assertTrue(ex.getMessage().contains("Different values in column"), ex.getMessage());
+    }
+  }
+
+  @Test
+  public void testFloat2InListComp() {
+    assertNestedFloat2Comp(
+        (allocator, values) -> {
+          ListVector vector =
+              (ListVector)
+                  new Field(
+                          "list",
+                          FieldType.nullable(ArrowType.List.INSTANCE),
+                          Collections.singletonList(float2Field("item")))
+                      .createVector(allocator);
+          vector.allocateNew();
+          Float2Vector data = (Float2Vector) vector.getDataVector();
+          int start = vector.startNewValue(0);
+          for (int i = 0; i < values.length; i++) {
+            data.setSafe(start + i, values[i]);
+          }
+          vector.endValue(0, values.length);
+          vector.setValueCount(1);
+          return vector;
+        });
+  }
+
+  @Test
+  public void testFloat2InFixedSizeListComp() {
+    assertNestedFloat2Comp(
+        (allocator, values) -> {
+          FixedSizeListVector vector =
+              (FixedSizeListVector)
+                  new Field(
+                          "fixed_size_list",
+                          FieldType.nullable(new ArrowType.FixedSizeList(values.length)),
+                          Collections.singletonList(float2Field("item")))
+                      .createVector(allocator);
+          vector.allocateNew();
+          Float2Vector data = (Float2Vector) vector.getDataVector();
+          vector.setNotNull(0);
+          for (int i = 0; i < values.length; i++) {
+            data.setSafe(i, values[i]);
+          }
+          vector.setValueCount(1);
+          return vector;
+        });
+  }
+
+  @Test
+  public void testFloat2InStructComp() {
+    assertNestedFloat2Comp(
+        (allocator, values) -> {
+          StructVector vector =
+              (StructVector)
+                  new Field(
+                          "struct",
+                          FieldType.nullable(ArrowType.Struct.INSTANCE),
+                          Arrays.asList(float2Field("a"), float2Field("b")))
+                      .createVector(allocator);
+          vector.allocateNew();
+          for (int i = 0; i < values.length; i++) {
+            ((Float2Vector) vector.getChildByOrdinal(i)).setSafe(0, values[i]);
+          }
+          vector.setIndexDefined(0);
+          vector.setValueCount(1);
+          return vector;
+        });
+  }
+
+  @Test
+  public void testFloat2InMapComp() {
+    assertNestedFloat2Comp(
+        (allocator, values) -> {
+          Field entries =
+              new Field(
+                  MapVector.DATA_VECTOR_NAME,
+                  FieldType.notNullable(ArrowType.Struct.INSTANCE),
+                  Arrays.asList(
+                      Field.notNullable(MapVector.KEY_NAME, new ArrowType.Int(32, true)),
+                      float2Field(MapVector.VALUE_NAME)));
+          MapVector vector =
+              (MapVector)
+                  new Field(
+                          "map",
+                          FieldType.nullable(new ArrowType.Map(false)),
+                          Collections.singletonList(entries))
+                      .createVector(allocator);
+          vector.allocateNew();
+          StructVector data = (StructVector) vector.getDataVector();
+          IntVector keys = (IntVector) data.getChild(MapVector.KEY_NAME);
+          Float2Vector items = (Float2Vector) data.getChild(MapVector.VALUE_NAME);
+          int start = vector.startNewValue(0);
+          for (int i = 0; i < values.length; i++) {
+            data.setIndexDefined(start + i);
+            keys.setSafe(start + i, i);
+            items.setSafe(start + i, values[i]);
+          }
+          vector.endValue(0, values.length);
+          vector.setValueCount(1);
+          return vector;
+        });
+  }
+
+  @Test
+  public void testFloat2InRunEndEncodedComp() {
+    assertNestedFloat2Comp(
+        (allocator, values) -> {
+          RunEndEncodedVector vector =
+              (RunEndEncodedVector)
+                  new Field(
+                          "ree",
+                          FieldType.nullable(ArrowType.RunEndEncoded.INSTANCE),
+                          Arrays.asList(
+                              Field.notNullable("run_ends", new ArrowType.Int(32, true)),
+                              float2Field("values")))
+                      .createVector(allocator);
+          vector.allocateNew();
+          IntVector runEnds = (IntVector) vector.getRunEndsVector();
+          Float2Vector data = (Float2Vector) vector.getValuesVector();
+          for (int i = 0; i < values.length; i++) {
+            runEnds.setSafe(i, i + 1);
+            data.setSafe(i, values[i]);
+          }
+          runEnds.setValueCount(values.length);
+          data.setValueCount(values.length);
+          vector.setValueCount(values.length);
+          return vector;
+        });
+  }
+
+  @Test
+  public void testBinaryInListComp() {
+    Field field =
+        new Field(
+            "list",
+            FieldType.nullable(ArrowType.List.INSTANCE),
+            Collections.singletonList(Field.nullable("item", ArrowType.Binary.INSTANCE)));
+    try (BufferAllocator allocator = new RootAllocator();
+        ListVector left = (ListVector) field.createVector(allocator);
+        ListVector right = (ListVector) field.createVector(allocator)) {
+      for (ListVector vector : Arrays.asList(left, right)) {
+        vector.allocateNew();
+        VarBinaryVector data = (VarBinaryVector) vector.getDataVector();
+        vector.startNewValue(0);
+        data.setSafe(0, "abc".getBytes(StandardCharsets.UTF_8));
+        vector.endValue(0, 1);
+        vector.setValueCount(1);
+      }
+
+      Validator.compareFieldVectors(left, right);
+
+      ((VarBinaryVector) right.getDataVector()).setSafe(0, "abd".getBytes(StandardCharsets.UTF_8));
+      assertThrows(
+          IllegalArgumentException.class, () -> Validator.compareFieldVectors(left, right));
+    }
+  }
+
+  private static Field float2Field(String name) {
+    return Field.nullable(name, new ArrowType.FloatingPoint(FloatingPointPrecision.HALF));
+  }
+
+  /**
+   * Checks that Float16 values nested in the vectors built by {@code newVector} are compared like
+   * top-level ones: NaNs match whatever their bits, and other values must be equal.
+   */
+  private static void assertNestedFloat2Comp(
+      BiFunction<BufferAllocator, short[], FieldVector> newVector) {
+    short one = Float16.toFloat16(1.0f);
+    short oneNextUlp = (short) 0x3c01;
+    short negNaN = (short) 0xfe00;
+    short signalingNaN = (short) 0x7c01;
+
+    try (BufferAllocator allocator = new RootAllocator();
+        FieldVector nans = newVector.apply(allocator, new short[] {negNaN, signalingNaN});
+        FieldVector canonicalNaNs =
+            newVector.apply(allocator, new short[] {Float16.NaN, Float16.NaN});
+        FieldVector ones = newVector.apply(allocator, new short[] {one, one});
+        FieldVector oneAndNext = newVector.apply(allocator, new short[] {one, oneNextUlp})) {
+      Validator.compareFieldVectors(nans, canonicalNaNs);
+      Validator.compareFieldVectors(ones, ones);
+
+      IllegalArgumentException ex =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> Validator.compareFieldVectors(ones, oneAndNext));
+      assertTrue(ex.getMessage().contains("Different values in column"), ex.getMessage());
+      assertThrows(IllegalArgumentException.class, () -> Validator.compareFieldVectors(nans, ones));
     }
   }
 }

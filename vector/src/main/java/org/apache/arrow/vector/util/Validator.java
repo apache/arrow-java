@@ -18,8 +18,11 @@ package org.apache.arrow.vector.util;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.vector.FieldVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
@@ -159,7 +162,7 @@ public class Validator {
     for (int j = 0; j < valueCount; j++) {
       Object obj1 = vector1.getObject(j);
       Object obj2 = vector2.getObject(j);
-      if (!equals(field1.getType(), obj1, obj2)) {
+      if (!equals(field1, obj1, obj2)) {
         throw new IllegalArgumentException(
             "Different values in column:\n"
                 + field1
@@ -171,6 +174,74 @@ public class Validator {
                 + obj2);
       }
     }
+  }
+
+  /**
+   * Compares two values returned by {@code getObject} for vectors of the given field. The values of
+   * lists, maps, structs and run-end encoded vectors are compared one by one with the type of the
+   * child they come from, so that nested floating point and binary values are compared the same way
+   * as top-level ones. Union values are compared with {@link Objects#equals}, because they do not
+   * say which child they come from.
+   */
+  static boolean equals(Field field, final Object o1, final Object o2) {
+    final List<Field> children = field.getChildren();
+    switch (field.getType().getTypeID()) {
+      case List:
+      case LargeList:
+      case FixedSizeList:
+      case ListView:
+      case LargeListView:
+      case Map:
+        if (o1 instanceof List && o2 instanceof List && children.size() == 1) {
+          return listEquals(children.get(0), (List<?>) o1, (List<?>) o2);
+        }
+        break;
+      case Struct:
+        if (o1 instanceof Map && o2 instanceof Map) {
+          return structEquals(children, (Map<?, ?>) o1, (Map<?, ?>) o2);
+        }
+        break;
+      case RunEndEncoded:
+        if (children.size() == 2) {
+          return equals(children.get(1), o1, o2);
+        }
+        break;
+      default:
+        break;
+    }
+    return equals(field.getType(), o1, o2);
+  }
+
+  private static boolean listEquals(Field child, List<?> l1, List<?> l2) {
+    if (l1.size() != l2.size()) {
+      return false;
+    }
+    for (int i = 0; i < l1.size(); i++) {
+      if (!equals(child, l1.get(i), l2.get(i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean structEquals(List<Field> children, Map<?, ?> m1, Map<?, ?> m2) {
+    if (!m1.keySet().equals(m2.keySet())) {
+      return false;
+    }
+    Set<String> names = new HashSet<>();
+    for (Field child : children) {
+      names.add(child.getName());
+    }
+    if (names.size() != children.size() || !names.containsAll(m1.keySet())) {
+      // The values cannot be matched with their child: compare them as they are.
+      return m1.equals(m2);
+    }
+    for (Field child : children) {
+      if (!equals(child, m1.get(child.getName()), m2.get(child.getName()))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static boolean equals(ArrowType type, final Object o1, final Object o2) {
