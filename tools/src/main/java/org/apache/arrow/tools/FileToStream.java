@@ -46,9 +46,7 @@ public class FileToStream {
         writer.start();
         while (writeBatches) {
           writer.writeBatch();
-          if (!reader.loadNextBatch()) {
-            break;
-          }
+          writeBatches = reader.loadNextBatch();
         }
         writer.end();
       }
