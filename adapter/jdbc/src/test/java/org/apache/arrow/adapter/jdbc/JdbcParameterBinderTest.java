@@ -1016,4 +1016,28 @@ public class JdbcParameterBinderTest {
       assertThat(binder.next()).isFalse();
     }
   }
+
+  @Test
+  void timestampBeforeEpochWithFraction() throws SQLException {
+    List<Timestamp> values =
+        Arrays.asList(new Timestamp(-1_500), new Timestamp(1_500), new Timestamp(-1));
+    testSimpleType(
+        new ArrowType.Timestamp(TimeUnit.MILLISECOND, null),
+        Types.TIMESTAMP,
+        (valueVectors, index, value) -> valueVectors.setSafe(index, value.getTime()),
+        TimeStampMilliVector::setNull,
+        values);
+    testSimpleType(
+        new ArrowType.Timestamp(TimeUnit.MICROSECOND, null),
+        Types.TIMESTAMP,
+        (valueVectors, index, value) -> valueVectors.setSafe(index, value.getTime() * 1_000),
+        TimeStampMicroVector::setNull,
+        values);
+    testSimpleType(
+        new ArrowType.Timestamp(TimeUnit.NANOSECOND, null),
+        Types.TIMESTAMP,
+        (valueVectors, index, value) -> valueVectors.setSafe(index, value.getTime() * 1_000_000),
+        TimeStampNanoVector::setNull,
+        values);
+  }
 }
