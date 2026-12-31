@@ -44,7 +44,7 @@ cp -r "${source_dir}/dev" "${build_dir}"
 
 # Instead of hardcoding the list of directories to copy, find pom.xml and then
 # crawl back up to the top.
-poms=$(cd "${source_dir}" && find . -not \( -path ./build -prune \) -type f -name pom.xml)
+poms=$(cd "${source_dir}" && find . \( -path ./build -o -path ./.docker \) -prune -o -type f -name pom.xml -print)
 
 # ./dataset/pom.xml -> dataset
 for source_root in $(echo "${poms}" | awk -F/ '{print $2}' | sort -u); do
