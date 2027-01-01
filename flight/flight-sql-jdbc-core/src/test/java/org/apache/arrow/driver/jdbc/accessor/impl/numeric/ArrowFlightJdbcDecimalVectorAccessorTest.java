@@ -30,6 +30,7 @@ import org.apache.arrow.vector.DecimalVector;
 import org.apache.arrow.vector.ValueVector;
 import org.hamcrest.CoreMatchers;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -174,6 +175,21 @@ public class ArrowFlightJdbcDecimalVectorAccessorTest {
         (accessor, currentRow) -> equalTo(accessor.getBigDecimal().toString()));
   }
 
+  @Test
+  public void testGetBooleanWithScaledDecimals() throws Exception {
+    setup(() -> new DecimalVector("ID", rootAllocatorTestExtension.getRootAllocator(), 10, 2));
+    DecimalVector decimals = (DecimalVector) vector;
+    decimals.setSafe(0, new BigDecimal("0.00"));
+    decimals.setSafe(1, new BigDecimal("0.01"));
+    decimals.setSafe(2, new BigDecimal("-0.01"));
+    decimals.setValueCount(3);
+
+    accessorIterator.assertAccessorGetter(
+        decimals,
+        ArrowFlightJdbcDecimalVectorAccessor::getBoolean,
+        (accessor, currentRow) -> is(currentRow != 0));
+  }
+
   @ParameterizedTest
   @MethodSource("data")
   public void testShouldGetBooleanMethodFromDecimalVector(Supplier<ValueVector> vectorSupplier)
@@ -182,7 +198,7 @@ public class ArrowFlightJdbcDecimalVectorAccessorTest {
     accessorIterator.assertAccessorGetter(
         vector,
         ArrowFlightJdbcDecimalVectorAccessor::getBoolean,
-        (accessor, currentRow) -> equalTo(!accessor.getBigDecimal().equals(BigDecimal.ZERO)));
+        (accessor, currentRow) -> is(accessor.getBigDecimal().compareTo(BigDecimal.ZERO) != 0));
   }
 
   @ParameterizedTest
