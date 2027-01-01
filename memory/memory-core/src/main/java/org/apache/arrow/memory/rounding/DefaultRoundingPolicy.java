@@ -37,6 +37,7 @@ public class DefaultRoundingPolicy implements RoundingPolicy {
   private static final long MIN_PAGE_SIZE = 4096;
 
   private static final long MAX_CHUNK_SIZE = ((long) Integer.MAX_VALUE + 1) / 2;
+  private static final int DEFAULT_MAX_ORDER = 9;
   private static final long DEFAULT_CHUNK_SIZE;
 
   static {
@@ -47,11 +48,12 @@ public class DefaultRoundingPolicy implements RoundingPolicy {
       defaultPageSize = 8192;
     }
 
-    int defaultMaxOrder = Integer.getInteger("org.apache.memory.allocator.maxOrder", 11);
+    int defaultMaxOrder =
+        Integer.getInteger("org.apache.memory.allocator.maxOrder", DEFAULT_MAX_ORDER);
     try {
       validateAndCalculateChunkSize(defaultPageSize, defaultMaxOrder);
     } catch (Throwable t) {
-      defaultMaxOrder = 11;
+      defaultMaxOrder = DEFAULT_MAX_ORDER;
     }
     DEFAULT_CHUNK_SIZE = validateAndCalculateChunkSize(defaultPageSize, defaultMaxOrder);
     if (logger.isDebugEnabled()) {
