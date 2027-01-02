@@ -88,11 +88,24 @@ public class ArrowFlightPreparedStatement extends AvaticaPreparedStatement
       final PrepareCallback callback)
       throws SQLException {
 
-    return ArrowFlightPreparedStatement.builder(getConnection())
-        .withQuery(query)
-        .withExistingStatement(this)
-        .build()
-        .prepareAndExecuteInternal(callback);
+    final ArrowFlightSqlClientHandler.PreparedStatement previousPreparedStatement =
+        preparedStatement;
+
+    final ArrowFlightPreparedStatement replacement =
+        ArrowFlightPreparedStatement.builder(getConnection())
+            .withQuery(query)
+            .withExistingStatement(this)
+            .build();
+
+    preparedStatement = replacement.preparedStatement;
+    replacement.preparedStatement = null;
+    setSignature(handle.signature);
+
+    if (previousPreparedStatement != null) {
+      previousPreparedStatement.close();
+    }
+
+    return prepareAndExecuteInternal(callback);
   }
 
   Schema getDataSetSchema() {
@@ -116,8 +129,9 @@ public class ArrowFlightPreparedStatement extends AvaticaPreparedStatement
       } else {
         closeFailure.addSuppressed(e);
       }
+    } finally {
+      ((ArrowFlightConnection) connection).unregisterStatementOwner(this);
     }
-    ((ArrowFlightConnection) connection).unregisterStatementOwner(this);
     if (closeFailure != null) {
       throw closeFailure;
     }
@@ -253,26 +267,35 @@ public class ArrowFlightPreparedStatement extends AvaticaPreparedStatement
       } catch (final FlightRuntimeException e) {
         throw new SQLException(e.getMessage(), e);
       }
-      final Signature signature =
-          ArrowFlightMetaImpl.buildSignature(
-              query,
-              preparedStatement.getDataSetSchema(),
-              preparedStatement.getParameterSchema(),
-              preparedStatement.isUpdate());
+      try {
+        final Signature signature =
+            ArrowFlightMetaImpl.buildSignature(
+                query,
+                preparedStatement.getDataSetSchema(),
+                preparedStatement.getParameterSchema(),
+                preparedStatement.isUpdate());
 
-      final ArrowFlightPreparedStatement statement =
-          new ArrowFlightPreparedStatement(
-              connection,
-              generateHandle ? null : handle,
-              signature,
-              preparedStatement,
-              resultSetType,
-              resultSetConcurrency,
-              resultSetHoldability);
-      if (generateHandle) {
-        connection.registerStatementOwner(statement);
+        final ArrowFlightPreparedStatement statement =
+            new ArrowFlightPreparedStatement(
+                connection,
+                generateHandle ? null : handle,
+                signature,
+                preparedStatement,
+                resultSetType,
+                resultSetConcurrency,
+                resultSetHoldability);
+        if (generateHandle) {
+          connection.registerStatementOwner(statement);
+        }
+        return statement;
+      } catch (final SQLException | RuntimeException e) {
+        try {
+          preparedStatement.close();
+        } catch (final RuntimeException closeException) {
+          e.addSuppressed(closeException);
+        }
+        throw e;
       }
-      return statement;
     }
   }
 }
