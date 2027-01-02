@@ -852,8 +852,8 @@ public class LargeListVector extends BaseValueVector
       buffers = new ArrowBuf[0];
     } else {
       List<ArrowBuf> list = new ArrayList<>();
-      list.add(offsetBuffer);
       list.add(validityBuffer);
+      list.add(offsetBuffer);
       list.addAll(Arrays.asList(vector.getBuffers(false)));
       buffers = list.toArray(new ArrowBuf[list.size()]);
     }
