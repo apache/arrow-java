@@ -122,8 +122,8 @@ public class Text extends ReusableByteArray {
    * </code>. Note that this method avoids using the converter or doing String instantiation.
    *
    * @param position the index of the char we want to retrieve
-   * @return the Unicode scalar value at position or -1 if the position is invalid or points to a
-   *     trailing byte
+   * @return the Unicode scalar value at position or -1 if the position is invalid, points to a
+   *     trailing byte or starts a character that does not end before {@link #getLength()}
    */
   public int charAt(int position) {
     if (position > this.length) {
@@ -133,8 +133,8 @@ public class Text extends ReusableByteArray {
       return -1; // duh.
     }
 
-    ByteBuffer bb = (ByteBuffer) ByteBuffer.wrap(bytes).position(position);
-    return bytesToCodePoint(bb.slice());
+    // Only the first length bytes belong to the value: the rest of the array can be stale.
+    return bytesToCodePoint(ByteBuffer.wrap(bytes, position, length - position));
   }
 
   public int find(String what) {
@@ -781,7 +781,8 @@ public class Text extends ReusableByteArray {
    * be incremented. Any mark set on this buffer will be changed by this method!
    *
    * @param bytes the incoming bytes
-   * @return the corresponding unicode codepoint
+   * @return the corresponding unicode codepoint, or -1 if the buffer starts with a trailing byte or
+   *     ends before the character is complete. The buffer's position is not changed in that case.
    */
   public static int bytesToCodePoint(ByteBuffer bytes) {
     bytes.mark();
@@ -790,6 +791,9 @@ public class Text extends ReusableByteArray {
     int extraBytesToRead = bytesFromUTF8[(b & 0xFF)];
     if (extraBytesToRead < 0) {
       return -1; // trailing byte!
+    }
+    if (bytes.remaining() <= extraBytesToRead) {
+      return -1; // the character is cut off
     }
     int ch = 0;
 
