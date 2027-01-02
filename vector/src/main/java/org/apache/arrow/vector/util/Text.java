@@ -838,7 +838,7 @@ public class Text extends ReusableByteArray {
     CharacterIterator iter = new StringCharacterIterator(string);
     char ch = iter.first();
     int size = 0;
-    while (ch != CharacterIterator.DONE) {
+    while (iter.getIndex() < iter.getEndIndex()) {
       if ((ch >= 0xD800) && (ch < 0xDC00)) {
         // surrogate pair?
         char trail = iter.next();
