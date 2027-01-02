@@ -117,7 +117,11 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public byte getByte() throws SQLException {
     try {
-      return Byte.parseByte(this.getString());
+      final String value = getString();
+      if (value == null) {
+        return 0;
+      }
+      return Byte.parseByte(value);
     } catch (Exception e) {
       throw new SQLException(e);
     }
@@ -126,7 +130,11 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public short getShort() throws SQLException {
     try {
-      return Short.parseShort(this.getString());
+      final String value = getString();
+      if (value == null) {
+        return 0;
+      }
+      return Short.parseShort(value);
     } catch (Exception e) {
       throw new SQLException(e);
     }
@@ -135,7 +143,11 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public int getInt() throws SQLException {
     try {
-      return Integer.parseInt(this.getString());
+      final String value = getString();
+      if (value == null) {
+        return 0;
+      }
+      return Integer.parseInt(value);
     } catch (Exception e) {
       throw new SQLException(e);
     }
@@ -144,7 +156,11 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public long getLong() throws SQLException {
     try {
-      return Long.parseLong(this.getString());
+      final String value = getString();
+      if (value == null) {
+        return 0;
+      }
+      return Long.parseLong(value);
     } catch (Exception e) {
       throw new SQLException(e);
     }
@@ -153,7 +169,11 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public float getFloat() throws SQLException {
     try {
-      return Float.parseFloat(this.getString());
+      final String value = getString();
+      if (value == null) {
+        return 0;
+      }
+      return Float.parseFloat(value);
     } catch (Exception e) {
       throw new SQLException(e);
     }
@@ -162,7 +182,11 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public double getDouble() throws SQLException {
     try {
-      return Double.parseDouble(this.getString());
+      final String value = getString();
+      if (value == null) {
+        return 0;
+      }
+      return Double.parseDouble(value);
     } catch (Exception e) {
       throw new SQLException(e);
     }
@@ -171,7 +195,11 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public BigDecimal getBigDecimal() throws SQLException {
     try {
-      return new BigDecimal(this.getString());
+      final String value = getString();
+      if (value == null) {
+        return null;
+      }
+      return new BigDecimal(value);
     } catch (Exception e) {
       throw new SQLException(e);
     }
@@ -180,6 +208,9 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public BigDecimal getBigDecimal(int i) throws SQLException {
     try {
+      if (getString() == null) {
+        return null;
+      }
       return BigDecimal.valueOf(this.getLong(), i);
     } catch (Exception e) {
       throw new SQLException(e);
@@ -210,13 +241,21 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
 
   @Override
   public Reader getCharacterStream() {
-    return new CharArrayReader(getString().toCharArray());
+    final String value = getString();
+    if (value == null) {
+      return null;
+    }
+    return new CharArrayReader(value.toCharArray());
   }
 
   @Override
   public Date getDate(Calendar calendar) throws SQLException {
     try {
-      Date date = Date.valueOf(getString());
+      final String value = getString();
+      if (value == null) {
+        return null;
+      }
+      Date date = Date.valueOf(value);
       if (calendar == null) {
         return date;
       }
@@ -232,7 +271,11 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public Time getTime(Calendar calendar) throws SQLException {
     try {
-      Time time = Time.valueOf(getString());
+      final String value = getString();
+      if (value == null) {
+        return null;
+      }
+      Time time = Time.valueOf(value);
       if (calendar == null) {
         return time;
       }
@@ -248,7 +291,11 @@ public class ArrowFlightJdbcVarCharVectorAccessor extends ArrowFlightJdbcAccesso
   @Override
   public Timestamp getTimestamp(Calendar calendar) throws SQLException {
     try {
-      Timestamp timestamp = Timestamp.valueOf(getString());
+      final String value = getString();
+      if (value == null) {
+        return null;
+      }
+      Timestamp timestamp = Timestamp.valueOf(value);
       if (calendar == null) {
         return timestamp;
       }

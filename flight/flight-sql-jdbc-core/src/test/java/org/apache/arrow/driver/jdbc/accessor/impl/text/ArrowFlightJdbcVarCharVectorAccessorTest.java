@@ -721,4 +721,32 @@ public class ArrowFlightJdbcVarCharVectorAccessorTest {
       assertEquals(varCharVectorAccessor.getString(), viewVarcharVectorAccessor.getString());
     }
   }
+
+  @Test
+  public void testShouldGetNumbersReturnZeroForNull() throws Exception {
+    when(getter.get(0)).thenReturn(null);
+    assertThat(accessor.getByte(), equalTo((byte) 0));
+    assertThat(accessor.getShort(), equalTo((short) 0));
+    assertThat(accessor.getInt(), equalTo(0));
+    assertThat(accessor.getLong(), equalTo(0L));
+    assertThat(accessor.getFloat(), equalTo(0f));
+    assertThat(accessor.getDouble(), equalTo(0d));
+    assertThat(accessor.wasNull(), equalTo(true));
+  }
+
+  @Test
+  public void testShouldGetObjectsReturnNullForNull() throws Exception {
+    when(getter.get(0)).thenReturn(null);
+    Calendar calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+    assertThat(accessor.getBigDecimal(), equalTo(null));
+    assertThat(accessor.getBigDecimal(2), equalTo(null));
+    assertThat(accessor.getCharacterStream(), equalTo(null));
+    assertThat(accessor.getDate(null), equalTo(null));
+    assertThat(accessor.getDate(calendar), equalTo(null));
+    assertThat(accessor.getTime(null), equalTo(null));
+    assertThat(accessor.getTime(calendar), equalTo(null));
+    assertThat(accessor.getTimestamp(null), equalTo(null));
+    assertThat(accessor.getTimestamp(calendar), equalTo(null));
+    assertThat(accessor.wasNull(), equalTo(true));
+  }
 }
