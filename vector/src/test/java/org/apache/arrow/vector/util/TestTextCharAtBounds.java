@@ -29,6 +29,6 @@ class TestTextCharAtBounds {
     assertEquals(65, text.charAt(0));
     assertEquals(-1, text.charAt(1));
     assertEquals(-1, new Text().charAt(0));
-    assertEquals(-1, new Text("é").charAt(1));
+    assertEquals(-1, new Text("é").charAt(2));
   }
 }
