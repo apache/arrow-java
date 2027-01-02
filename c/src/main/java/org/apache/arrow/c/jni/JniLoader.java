@@ -20,14 +20,23 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.channels.Channels;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 
 /** The JniLoader for C Data Interface API's native implementation. */
 public class JniLoader {
@@ -93,20 +102,39 @@ public class JniLoader {
 
     final String libraryToLoad = name + "/" + getNormalizedArch() + "/" + libraryName;
     try {
-      File temp =
-          File.createTempFile("jnilib-", ".tmp", new File(System.getProperty("java.io.tmpdir")));
-      temp.deleteOnExit();
+      final Path temp =
+          Paths.get(System.getProperty("java.io.tmpdir"))
+              .resolve("jnilib-" + UUID.randomUUID() + ".tmp");
+      temp.toFile().deleteOnExit();
       try (final InputStream is =
           JniWrapper.class.getClassLoader().getResourceAsStream(libraryToLoad)) {
         if (is == null) {
           throw new FileNotFoundException(libraryToLoad);
         }
-        Files.copy(is, temp.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        System.load(temp.getAbsolutePath());
+        // Create and write through one open: CREATE_NEW (O_EXCL) refuses an existing file or a
+        // symlink, and the new descriptor stays writable whatever mode the umask leaves.
+        try (OutputStream os =
+            Channels.newOutputStream(
+                Files.newByteChannel(
+                    temp,
+                    EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+                    ownerOnly()))) {
+          is.transferTo(os);
+        }
+        System.load(temp.toAbsolutePath().toString());
       }
     } catch (IOException e) {
       throw new IllegalStateException("error loading native libraries: " + e);
     }
+  }
+
+  private static FileAttribute<?>[] ownerOnly() {
+    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+      return new FileAttribute<?>[] {
+        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+      };
+    }
+    return new FileAttribute<?>[0];
   }
 
   private String getNormalizedArch() {

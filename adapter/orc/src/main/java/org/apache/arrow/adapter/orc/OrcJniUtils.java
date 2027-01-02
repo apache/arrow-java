@@ -16,12 +16,22 @@
  */
 package org.apache.arrow.adapter.orc;
 
+import static java.util.UUID.randomUUID;
+
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.channels.Channels;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.EnumSet;
 import java.util.Locale;
 
 /** Helper class for JNI related operations. */
@@ -62,15 +72,33 @@ class OrcJniUtils {
 
   private static File moveFileFromJarToTemp(
       final String tmpDir, String libraryToLoad, String libraryName) throws IOException {
-    final File temp = File.createTempFile(tmpDir, libraryName);
+    final Path temp = Paths.get(tmpDir).resolve(libraryName + randomUUID());
     try (final InputStream is =
         OrcReaderJniWrapper.class.getClassLoader().getResourceAsStream(libraryToLoad)) {
       if (is == null) {
         throw new FileNotFoundException(libraryToLoad);
       } else {
-        Files.copy(is, temp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        // Create and write through one open: CREATE_NEW (O_EXCL) refuses an existing file or a
+        // symlink, and the new descriptor stays writable whatever mode the umask leaves.
+        try (OutputStream os =
+            Channels.newOutputStream(
+                Files.newByteChannel(
+                    temp,
+                    EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+                    ownerOnly()))) {
+          is.transferTo(os);
+        }
       }
     }
-    return temp;
+    return temp.toFile();
+  }
+
+  private static FileAttribute<?>[] ownerOnly() {
+    if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+      return new FileAttribute<?>[] {
+        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+      };
+    }
+    return new FileAttribute<?>[0];
   }
 }
