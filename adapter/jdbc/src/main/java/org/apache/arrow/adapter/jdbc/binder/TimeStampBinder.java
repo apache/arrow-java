@@ -78,8 +78,8 @@ public class TimeStampBinder extends BaseColumnBinder<TimeStampVector> {
     // TODO: option to throw on truncation (vendor Guava IntMath#multiply) or overflow
     final long rawValue =
         vector.getDataBuffer().getLong((long) rowIndex * TimeStampVector.TYPE_WIDTH);
-    final long seconds = rawValue / unitsPerSecond;
-    final int nanos = (int) ((rawValue - (seconds * unitsPerSecond)) * nanosPerUnit);
+    final long seconds = Math.floorDiv(rawValue, unitsPerSecond);
+    final int nanos = (int) (Math.floorMod(rawValue, unitsPerSecond) * nanosPerUnit);
     final Timestamp value = new Timestamp(seconds * 1_000);
     value.setNanos(nanos);
     if (calendar != null) {
