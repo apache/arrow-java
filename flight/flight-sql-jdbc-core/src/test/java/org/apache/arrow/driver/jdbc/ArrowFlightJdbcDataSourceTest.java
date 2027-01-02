@@ -373,4 +373,22 @@ public class ArrowFlightJdbcDataSourceTest {
       assertTrue(connection.isValid(0));
     }
   }
+
+  @Test
+  public void testDataSourceCredentialsOverrideUrlCredentials() throws Exception {
+    final int port = FLIGHT_SERVER_TEST_EXTENSION.getPort();
+    final Properties properties = baseProperties(port);
+    properties.setProperty(
+        "url",
+        "jdbc:arrow-flight-sql://localhost:"
+            + port
+            + "/?useEncryption=false&user=invalid&password=invalid");
+
+    final ArrowFlightJdbcDataSource dataSource =
+        ArrowFlightJdbcDataSource.createNewDataSource(properties);
+
+    try (Connection connection = dataSource.getConnection("user2", "pass2")) {
+      assertTrue(connection.isValid(0));
+    }
+  }
 }

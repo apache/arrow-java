@@ -88,7 +88,8 @@ public class ArrowFlightJdbcDataSource implements DataSource {
   public ArrowFlightConnection getConnection(final String username, final String password)
       throws SQLException {
     final Properties properties = getProperties(username, password);
-    return new ArrowFlightJdbcDriver().connect(config.url(), properties, getLoginTimeout());
+    return new ArrowFlightJdbcDriver()
+        .connect(config.url(), properties, getLoginTimeout(), username, password);
   }
 
   @Override
