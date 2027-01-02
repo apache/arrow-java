@@ -74,7 +74,7 @@ public class ArrowFlightJdbcDecimalVectorAccessor extends ArrowFlightJdbcAccesso
   public boolean getBoolean() {
     final BigDecimal value = this.getBigDecimal();
 
-    return !this.wasNull && !value.equals(BigDecimal.ZERO);
+    return !this.wasNull && value.signum() != 0;
   }
 
   @Override
