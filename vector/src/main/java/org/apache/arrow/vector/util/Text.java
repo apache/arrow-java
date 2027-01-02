@@ -126,7 +126,7 @@ public class Text extends ReusableByteArray {
    *     trailing byte
    */
   public int charAt(int position) {
-    if (position > this.length) {
+    if (position >= this.length) {
       return -1; // too long
     }
     if (position < 0) {
