@@ -128,16 +128,16 @@ Some points to note about the steps above:
 
     VarCharVector vector = new VarCharVector("vector", allocator);
     vector.allocateNew();
-    vector.setSafe(0, "zero");
-    vector.setSafe(1, "one");
+    vector.setSafe(0, new Text("zero"));
+    vector.setSafe(1, new Text("one"));
     ...
-    vector.setSafe(9, "nine");
+    vector.setSafe(9, new Text("nine"));
 
 Then we set the value at position 5 again:
 
 .. code-block:: Java
 
-    vector.setSafe(5, "5");
+    vector.setSafe(5, new Text("5"));
 
 After that, the values at positions 6, 7, 8, and 9 of the vector will become invalid.
 
@@ -383,7 +383,7 @@ This result will be a new vector (for example, an ``IntVector``) that can act in
     Dictionary dictionary = new Dictionary(dictionaryVector, new DictionaryEncoding(1L, false, null));
 
     // 4. create a dictionary encoder
-    DictionaryEncoder encoder = new DictionaryEncoder.encode(dictionary, allocator);
+    DictionaryEncoder encoder = new DictionaryEncoder(dictionary, allocator);
 
     // 5. encode the data
     IntVector encoded = (IntVector) encoder.encode(unencoded);
