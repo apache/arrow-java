@@ -25,8 +25,10 @@ import java.util.Arrays;
 import java.util.List;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.memory.util.Float16;
 import org.apache.arrow.vector.BigIntVector;
 import org.apache.arrow.vector.BitVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -675,6 +677,292 @@ public class TestRangeEqualsVisitor {
 
       assertTrue(VectorEqualsVisitor.vectorEquals(intVector, zeroVector, null));
       assertTrue(VectorEqualsVisitor.vectorEquals(zeroVector, intVector, null));
+    }
+  }
+
+  @Test
+  public void testFloat2ApproxEquals() {
+    try (final Float2Vector vector1 = new Float2Vector("float2", allocator);
+        final Float2Vector vector2 = new Float2Vector("float2", allocator);
+        final Float2Vector vector3 = new Float2Vector("float2", allocator);
+        final Float2Vector offsetVector = new Float2Vector("float2", allocator);
+        final Float4Vector float4Vector = new Float4Vector("float2", allocator)) {
+
+      // 1 ULP in float16: 2^-10 (~0.000977) at 1.0, 2^-9 (~0.001953) at 2.0.
+      vector1.allocateNew(3);
+      vector1.set(0, Float16.toFloat16(1.0f));
+      vector1.set(1, Float16.toFloat16(2.0f));
+      vector1.setNull(2);
+      vector1.setValueCount(3);
+
+      vector2.allocateNew(3);
+      vector2.set(0, (short) (Float16.toFloat16(1.0f) + 1));
+      vector2.set(1, (short) (Float16.toFloat16(2.0f) + 1));
+      vector2.setNull(2);
+      vector2.setValueCount(3);
+
+      offsetVector.allocateNew(4);
+      offsetVector.set(0, Float16.toFloat16(9.0f));
+      offsetVector.set(1, (short) (Float16.toFloat16(1.0f) + 1));
+      offsetVector.set(2, (short) (Float16.toFloat16(2.0f) + 1));
+      offsetVector.setNull(3);
+      offsetVector.setValueCount(4);
+
+      setVector(vector3, 1.5f, 2.5f, null);
+      setVector(float4Vector, 1.0f, 2.0f, null);
+
+      Range range = new Range(0, 0, vector1.getValueCount());
+
+      assertTrue(new RangeEqualsVisitor(vector1, vector1).rangeEquals(range));
+      assertFalse(new RangeEqualsVisitor(vector1, vector2).rangeEquals(range));
+
+      assertTrue(new ApproxEqualsVisitor(vector1, vector2, 0.002f, 0.002).rangeEquals(range));
+      assertTrue(
+          new ApproxEqualsVisitor(vector1, vector2, 1.0f / 512, 1.0 / 512).rangeEquals(range));
+      assertFalse(new ApproxEqualsVisitor(vector1, vector2, 0.001f, 0.002).rangeEquals(range));
+      assertFalse(new ApproxEqualsVisitor(vector1, vector3, 0.002f, 0.002).rangeEquals(range));
+
+      assertTrue(
+          new ApproxEqualsVisitor(vector1, offsetVector, 0.002f, 0.002)
+              .rangeEquals(new Range(0, 1, 3)));
+      assertTrue(
+          new ApproxEqualsVisitor(offsetVector, vector1, 0.002f, 0.002)
+              .rangeEquals(new Range(1, 0, 3)));
+      assertFalse(
+          new ApproxEqualsVisitor(vector1, offsetVector, 0.002f, 0.002)
+              .rangeEquals(new Range(1, 0, 2)));
+
+      assertTrue(
+          new ApproxEqualsVisitor(vector1, vector2, 0.002f, 1.0E-6f, 1.0E-6).rangeEquals(range));
+      assertFalse(
+          new ApproxEqualsVisitor(vector1, vector2, 0.001f, 0.01f, 0.01).rangeEquals(range));
+
+      assertFalse(new ApproxEqualsVisitor(vector1, float4Vector, 1.0f, 1.0).rangeEquals(range));
+    }
+  }
+
+  @Test
+  public void testFloat2ApproxEqualsEqualizerConstructorDefaults() {
+    try (final Float2Vector left = new Float2Vector("float2", allocator);
+        final Float2Vector right = new Float2Vector("float2", allocator)) {
+
+      // Row 0: 1.0 vs 1.0 + 2^-10 (~9.77e-4, within 0.01f but exceeding DEFAULT_FLOAT_EPSILON).
+      // Row 1: 0.0 vs 2^-24 (~5.96e-8, within DEFAULT_FLOAT_EPSILON).
+      left.allocateNew(2);
+      left.set(0, Float16.toFloat16(1.0f));
+      left.set(1, (short) 0x0000);
+      left.setValueCount(2);
+
+      right.allocateNew(2);
+      right.set(0, (short) (Float16.toFloat16(1.0f) + 1));
+      right.set(1, (short) 0x0001);
+      right.setValueCount(2);
+
+      Range oneUlpRange = new Range(0, 0, 1);
+      Range subnormalRange = new Range(1, 1, 1);
+
+      assertTrue(new ApproxEqualsVisitor(left, right, 0.01f, 0.01).rangeEquals(oneUlpRange));
+      assertFalse(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.01f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.01))
+              .rangeEquals(oneUlpRange));
+      assertFalse(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.01f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.01),
+                  RangeEqualsVisitor.DEFAULT_TYPE_COMPARATOR)
+              .rangeEquals(oneUlpRange));
+      assertTrue(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float2EpsilonEqualizer(0.01f),
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.01f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.01))
+              .rangeEquals(oneUlpRange));
+
+      assertTrue(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.0f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.0))
+              .rangeEquals(subnormalRange));
+      assertTrue(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.0f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.0),
+                  RangeEqualsVisitor.DEFAULT_TYPE_COMPARATOR)
+              .rangeEquals(subnormalRange));
+    }
+  }
+
+  @Test
+  public void testFloat2ApproxEqualsSpecialValues() {
+    final short posZero = 0x0000;
+    final short negZero = (short) 0x8000;
+    final short minSubnormal = 0x0001; // 2^-24 (~5.96e-8)
+    final short negMinSubnormal = (short) 0x8001; // -2^-24
+    final short largerSubnormal = 0x0020; // 32 * 2^-24 (~1.91e-6)
+    final short maxFinite = 0x7bff; // 65504.0
+    final short posInf = Float16.POSITIVE_INFINITY;
+    final short negInf = (short) 0xfc00;
+    final short qNaN = Float16.NaN;
+    final short sNaN = 0x7c01;
+    final short negNaN = (short) 0xfe00;
+
+    try (final Float2Vector left = new Float2Vector("float2", allocator);
+        final Float2Vector right = new Float2Vector("float2", allocator)) {
+
+      left.allocateNew(7);
+      left.set(0, posZero);
+      left.set(1, qNaN);
+      left.set(2, sNaN);
+      left.set(3, posInf);
+      left.set(4, negInf);
+      left.set(5, posZero);
+      left.setNull(6);
+      left.setValueCount(7);
+
+      right.allocateNew(7);
+      right.set(0, negZero);
+      right.set(1, sNaN);
+      right.set(2, negNaN);
+      right.set(3, posInf);
+      right.set(4, negInf);
+      right.set(5, minSubnormal);
+      right.setNull(6);
+      right.setValueCount(7);
+
+      Range fullRange = new Range(0, 0, left.getValueCount());
+      assertFalse(new RangeEqualsVisitor(left, right).rangeEquals(fullRange));
+      assertTrue(new ApproxEqualsVisitor(left, right).rangeEquals(fullRange));
+      assertTrue(new ApproxEqualsVisitor(left, right, 0.0f, 0.0).rangeEquals(new Range(0, 0, 1)));
+      assertTrue(
+          new ApproxEqualsVisitor(
+                  left,
+                  right,
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(1.0E-6f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(1.0E-6))
+              .rangeEquals(fullRange));
+
+      right.set(5, largerSubnormal);
+      assertFalse(new ApproxEqualsVisitor(left, right).rangeEquals(new Range(5, 5, 1)));
+
+      left.clear();
+      right.clear();
+      left.allocateNew(6);
+      right.allocateNew(6);
+
+      left.set(0, qNaN);
+      right.set(0, Float16.toFloat16(1.0f));
+      left.set(1, Float16.toFloat16(1.0f));
+      right.set(1, qNaN);
+      left.set(2, posInf);
+      right.set(2, negInf);
+      left.set(3, posInf);
+      right.set(3, maxFinite);
+      left.setNull(4);
+      right.set(4, posZero);
+      left.set(5, posZero);
+      right.setNull(5);
+      left.setValueCount(6);
+      right.setValueCount(6);
+
+      for (int i = 0; i < 6; i++) {
+        assertFalse(new ApproxEqualsVisitor(left, right).rangeEquals(new Range(i, i, 1)));
+      }
+
+      // 65504.0 - (-2^-24) exceeds 65504.0 but would round to 65504.0f in float arithmetic.
+      left.set(0, maxFinite);
+      right.set(0, negMinSubnormal);
+      assertFalse(
+          new ApproxEqualsVisitor(left, right, 65504.0f, 65504.0).rangeEquals(new Range(0, 0, 1)));
+
+      VectorValueEqualizer<Float2Vector> float2Eq =
+          new ValueEpsilonEqualizers.Float2EpsilonEqualizer(1.0E-6f).clone();
+      left.set(0, posZero);
+      right.set(0, minSubnormal);
+      assertTrue(float2Eq.valuesEqual(left, 0, right, 0));
+      right.set(0, largerSubnormal);
+      assertFalse(float2Eq.valuesEqual(left, 0, right, 0));
+    }
+  }
+
+  @Test
+  public void testNestedFloat2ApproxEquals() {
+    try (final StructVector right = StructVector.empty("struct", allocator);
+        final StructVector left1 = StructVector.empty("struct", allocator);
+        final StructVector left2 = StructVector.empty("struct_other_name", allocator)) {
+
+      FieldType float2Type =
+          FieldType.nullable(new ArrowType.FloatingPoint(FloatingPointPrecision.HALF));
+      FieldType float4Type =
+          FieldType.nullable(new ArrowType.FloatingPoint(FloatingPointPrecision.SINGLE));
+
+      Float2Vector rightF2 = right.addOrGet("f0", float2Type, Float2Vector.class);
+      Float4Vector rightF4 = right.addOrGet("f1", float4Type, Float4Vector.class);
+      Float2Vector left1F2 = left1.addOrGet("f0", float2Type, Float2Vector.class);
+      Float4Vector left1F4 = left1.addOrGet("f1", float4Type, Float4Vector.class);
+      Float2Vector left2F2 = left2.addOrGet("f0", float2Type, Float2Vector.class);
+      Float4Vector left2F4 = left2.addOrGet("f1", float4Type, Float4Vector.class);
+
+      right.allocateNew();
+      left1.allocateNew();
+      left2.allocateNew();
+
+      rightF2.setSafe(0, Float16.toFloat16(1.0f));
+      rightF2.setSafe(1, Float16.toFloat16(2.0f));
+      rightF4.setSafe(0, 1.0f);
+      rightF4.setSafe(1, 2.0f);
+      right.setIndexDefined(0);
+      right.setIndexDefined(1);
+      right.setValueCount(2);
+
+      left1F2.setSafe(0, (short) (Float16.toFloat16(1.0f) + 1));
+      left1F2.setSafe(1, (short) (Float16.toFloat16(2.0f) + 1));
+      left1F4.setSafe(0, 1.0f + 5.0E-7f);
+      left1F4.setSafe(1, 2.0f - 5.0E-7f);
+      left1.setIndexDefined(0);
+      left1.setIndexDefined(1);
+      left1.setValueCount(2);
+
+      left2F2.setSafe(0, (short) (Float16.toFloat16(1.0f) + 1));
+      left2F2.setSafe(1, (short) (Float16.toFloat16(2.0f) + 1));
+      left2F4.setSafe(0, 1.0f + 5.0E-7f);
+      left2F4.setSafe(1, 2.0f - 5.0E-7f);
+      left2.setIndexDefined(0);
+      left2.setIndexDefined(1);
+      left2.setValueCount(2);
+
+      Range range = new Range(0, 0, 2);
+
+      assertTrue(new ApproxEqualsVisitor(left1, right, 0.002f, 1.0E-6f, 1.0E-6).rangeEquals(range));
+      assertFalse(
+          new ApproxEqualsVisitor(left1, right, 0.001f, 1.0E-6f, 1.0E-6).rangeEquals(range));
+      assertFalse(
+          new ApproxEqualsVisitor(left1, right, 0.002f, 1.0E-7f, 1.0E-6).rangeEquals(range));
+
+      assertFalse(
+          new ApproxEqualsVisitor(left2, right, 0.002f, 1.0E-6f, 1.0E-6).rangeEquals(range));
+      assertTrue(
+          new ApproxEqualsVisitor(
+                  left2,
+                  right,
+                  new ValueEpsilonEqualizers.Float2EpsilonEqualizer(0.002f),
+                  new ValueEpsilonEqualizers.Float4EpsilonEqualizer(1.0E-6f),
+                  new ValueEpsilonEqualizers.Float8EpsilonEqualizer(1.0E-6),
+                  (v1, v2) ->
+                      new TypeEqualsVisitor(v2, /* check name */ false, /* check meta */ true)
+                          .equals(v1))
+              .rangeEquals(range));
     }
   }
 

@@ -16,6 +16,7 @@
  */
 package org.apache.arrow.vector.compare.util;
 
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.FloatingPointVector;
@@ -64,6 +65,43 @@ public class ValueEpsilonEqualizers {
     @Override
     public VectorValueEqualizer<FloatingPointVector> clone() {
       return new FloatingPointEpsilonEqualizer(epsilon);
+    }
+  }
+
+  /** Difference function for half-precision float values. */
+  public static class Float2EpsilonEqualizer implements VectorValueEqualizer<Float2Vector> {
+    private final float epsilon;
+
+    public Float2EpsilonEqualizer(float epsilon) {
+      this.epsilon = epsilon;
+    }
+
+    @Override
+    public final boolean valuesEqual(
+        Float2Vector vector1, int index1, Float2Vector vector2, int index2) {
+      boolean isNull1 = vector1.isNull(index1);
+      boolean isNull2 = vector2.isNull(index2);
+
+      if (isNull1 || isNull2) {
+        return isNull1 == isNull2;
+      }
+
+      float f1 = vector1.getValueAsFloat(index1);
+      float f2 = vector2.getValueAsFloat(index2);
+
+      if (Float.isNaN(f1)) {
+        return Float.isNaN(f2);
+      }
+      if (Float.isInfinite(f1)) {
+        return Float.isInfinite(f2) && Math.signum(f1) == Math.signum(f2);
+      }
+
+      return Math.abs((double) f1 - (double) f2) <= epsilon;
+    }
+
+    @Override
+    public VectorValueEqualizer<Float2Vector> clone() {
+      return new Float2EpsilonEqualizer(epsilon);
     }
   }
 

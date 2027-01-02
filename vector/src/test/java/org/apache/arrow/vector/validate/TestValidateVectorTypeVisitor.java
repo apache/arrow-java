@@ -29,6 +29,7 @@ import org.apache.arrow.vector.Decimal256Vector;
 import org.apache.arrow.vector.DecimalVector;
 import org.apache.arrow.vector.DurationVector;
 import org.apache.arrow.vector.FixedSizeBinaryVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -130,6 +131,7 @@ public class TestValidateVectorTypeVisitor {
                 "vector", FieldType.nullable(new ArrowType.Duration(TimeUnit.SECOND)), allocator));
 
     // float vectors
+    testPositiveCase(() -> new Float2Vector("vector", allocator));
     testPositiveCase(() -> new Float4Vector("vector", allocator));
     testPositiveCase(() -> new Float8Vector("vector", allocator));
 
@@ -209,6 +211,18 @@ public class TestValidateVectorTypeVisitor {
                 "vector", FieldType.nullable(Types.MinorType.BIGINT.getType()), allocator));
 
     // float pont vectors
+    testNegativeCase(
+        () ->
+            new Float2Vector(
+                "vector", FieldType.nullable(Types.MinorType.BIGINT.getType()), allocator));
+    testNegativeCase(
+        () ->
+            new Float2Vector(
+                "vector", FieldType.nullable(Types.MinorType.FLOAT4.getType()), allocator));
+    testNegativeCase(
+        () ->
+            new Float2Vector(
+                "vector", FieldType.nullable(Types.MinorType.FLOAT8.getType()), allocator));
     testNegativeCase(
         () ->
             new Float4Vector(

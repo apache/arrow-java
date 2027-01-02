@@ -390,17 +390,48 @@ public class VectorSchemaRoot implements AutoCloseable {
 
   /**
    * Determine if two VectorSchemaRoots are approximately equal using the given functions to
-   * calculate difference between float/double values. Note that approx equals are in regards to
-   * floating point values, other values are comparing to exactly equals.
+   * calculate difference between float/double values. Half-precision float ({@link Float2Vector})
+   * values are compared using {@link ValueEpsilonEqualizers.Float2EpsilonEqualizer} with {@link
+   * ApproxEqualsVisitor#DEFAULT_FLOAT_EPSILON}, regardless of {@code floatDiffFunction}; use {@link
+   * #approxEquals(VectorSchemaRoot, VectorValueEqualizer, VectorValueEqualizer,
+   * VectorValueEqualizer)} to customize Float16 comparison. Note that approx equals are in regards
+   * to floating point values, other values are comparing to exactly equals.
    *
+   * @param other the other VectorSchemaRoot to compare with.
    * @param floatDiffFunction function to calculate difference between float values.
    * @param doubleDiffFunction function to calculate difference between double values.
+   * @return true if the two VectorSchemaRoots are approximately equal, false otherwise.
    */
   public boolean approxEquals(
       VectorSchemaRoot other,
       VectorValueEqualizer<Float4Vector> floatDiffFunction,
       VectorValueEqualizer<Float8Vector> doubleDiffFunction) {
+    return approxEquals(
+        other,
+        new ValueEpsilonEqualizers.Float2EpsilonEqualizer(
+            ApproxEqualsVisitor.DEFAULT_FLOAT_EPSILON),
+        floatDiffFunction,
+        doubleDiffFunction);
+  }
 
+  /**
+   * Determine if two VectorSchemaRoots are approximately equal using the given functions to
+   * calculate difference between float2/float/double values. Note that approx equals are in regards
+   * to floating point values, other values are compared for exact equality.
+   *
+   * @param other the other VectorSchemaRoot to compare with.
+   * @param float2DiffFunction function to calculate difference between half-precision float values.
+   * @param floatDiffFunction function to calculate difference between float values.
+   * @param doubleDiffFunction function to calculate difference between double values.
+   * @return true if the two VectorSchemaRoots are approximately equal, false otherwise.
+   */
+  public boolean approxEquals(
+      VectorSchemaRoot other,
+      VectorValueEqualizer<Float2Vector> float2DiffFunction,
+      VectorValueEqualizer<Float4Vector> floatDiffFunction,
+      VectorValueEqualizer<Float8Vector> doubleDiffFunction) {
+
+    Preconditions.checkNotNull(float2DiffFunction);
     Preconditions.checkNotNull(floatDiffFunction);
     Preconditions.checkNotNull(doubleDiffFunction);
 
@@ -424,7 +455,8 @@ public class VectorSchemaRoot implements AutoCloseable {
         return false;
       }
       ApproxEqualsVisitor visitor =
-          new ApproxEqualsVisitor(vector, otherVector, floatDiffFunction, doubleDiffFunction);
+          new ApproxEqualsVisitor(
+              vector, otherVector, float2DiffFunction, floatDiffFunction, doubleDiffFunction);
       range.setLength(vector.getValueCount());
       if (!visitor.rangeEquals(range)) {
         return false;
@@ -436,15 +468,18 @@ public class VectorSchemaRoot implements AutoCloseable {
 
   /**
    * Determine if two VectorSchemaRoots are approximately equal using default functions to calculate
-   * difference between float/double values.
+   * difference between float2/float/double values.
    */
   public boolean approxEquals(VectorSchemaRoot other) {
+    VectorValueEqualizer<Float2Vector> float2DiffFunction =
+        new ValueEpsilonEqualizers.Float2EpsilonEqualizer(
+            ApproxEqualsVisitor.DEFAULT_FLOAT_EPSILON);
     VectorValueEqualizer<Float4Vector> floatDiffFunction =
         new ValueEpsilonEqualizers.Float4EpsilonEqualizer(
             ApproxEqualsVisitor.DEFAULT_FLOAT_EPSILON);
     VectorValueEqualizer<Float8Vector> doubleDiffFunction =
         new ValueEpsilonEqualizers.Float8EpsilonEqualizer(
             ApproxEqualsVisitor.DEFAULT_DOUBLE_EPSILON);
-    return approxEquals(other, floatDiffFunction, doubleDiffFunction);
+    return approxEquals(other, float2DiffFunction, floatDiffFunction, doubleDiffFunction);
   }
 }

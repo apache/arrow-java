@@ -32,8 +32,13 @@ import java.util.List;
 import java.util.stream.Collectors;
 import org.apache.arrow.memory.BufferAllocator;
 import org.apache.arrow.memory.RootAllocator;
+import org.apache.arrow.memory.util.Float16;
+import org.apache.arrow.vector.compare.ApproxEqualsVisitor;
+import org.apache.arrow.vector.compare.VectorValueEqualizer;
+import org.apache.arrow.vector.compare.util.ValueEpsilonEqualizers;
 import org.apache.arrow.vector.complex.ListVector;
 import org.apache.arrow.vector.complex.impl.UnionListWriter;
+import org.apache.arrow.vector.types.FloatingPointPrecision;
 import org.apache.arrow.vector.types.pojo.ArrowType;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.FieldType;
@@ -327,6 +332,123 @@ public class TestVectorSchemaRoot {
       root1.close();
       root2.close();
       root3.close();
+    }
+  }
+
+  @Test
+  public void testApproxEqualsWithFloat2() {
+    Schema schema =
+        new Schema(
+            Arrays.asList(
+                Field.nullable("f2", new ArrowType.FloatingPoint(FloatingPointPrecision.HALF)),
+                Field.nullable("f4", new ArrowType.FloatingPoint(FloatingPointPrecision.SINGLE)),
+                Field.nullable("f8", new ArrowType.FloatingPoint(FloatingPointPrecision.DOUBLE))));
+
+    try (VectorSchemaRoot root1 = VectorSchemaRoot.create(schema, allocator);
+        VectorSchemaRoot root2 = VectorSchemaRoot.create(schema, allocator);
+        VectorSchemaRoot root3 = VectorSchemaRoot.create(schema, allocator)) {
+
+      root1.allocateNew();
+      root2.allocateNew();
+      root3.allocateNew();
+
+      // 1 ULP in float16 at 1.0 is 2^-10 (~9.77e-4); 2^-24 (~5.96e-8) is within
+      // DEFAULT_FLOAT_EPSILON.
+      Float2Vector f2v1 = (Float2Vector) root1.getVector("f2");
+      Float4Vector f4v1 = (Float4Vector) root1.getVector("f4");
+      Float8Vector f8v1 = (Float8Vector) root1.getVector("f8");
+      f2v1.setSafe(0, Float16.toFloat16(1.0f));
+      f2v1.setSafe(1, (short) 0x0000);
+      f4v1.setSafe(0, 1.0f);
+      f4v1.setSafe(1, 2.0f);
+      f8v1.setSafe(0, 1.0);
+      f8v1.setSafe(1, 2.0);
+      root1.setRowCount(2);
+
+      Float2Vector f2v2 = (Float2Vector) root2.getVector("f2");
+      Float4Vector f4v2 = (Float4Vector) root2.getVector("f4");
+      Float8Vector f8v2 = (Float8Vector) root2.getVector("f8");
+      f2v2.setSafe(0, (short) (Float16.toFloat16(1.0f) + 1));
+      f2v2.setSafe(1, (short) 0x0001);
+      f4v2.setSafe(0, 1.0f + 5.0E-7f);
+      f4v2.setSafe(1, 2.0f - 5.0E-7f);
+      f8v2.setSafe(0, 1.0 + 5.0E-7);
+      f8v2.setSafe(1, 2.0 - 5.0E-7);
+      root2.setRowCount(2);
+
+      Float2Vector f2v3 = (Float2Vector) root3.getVector("f2");
+      Float4Vector f4v3 = (Float4Vector) root3.getVector("f4");
+      Float8Vector f8v3 = (Float8Vector) root3.getVector("f8");
+      f2v3.setSafe(0, Float16.toFloat16(1.0f));
+      f2v3.setSafe(1, (short) 0x0001);
+      f4v3.setSafe(0, 1.0f);
+      f4v3.setSafe(1, 2.0f);
+      f8v3.setSafe(0, 1.0);
+      f8v3.setSafe(1, 2.0);
+      root3.setRowCount(2);
+
+      VectorValueEqualizer<Float2Vector> looseFloat2 =
+          new ValueEpsilonEqualizers.Float2EpsilonEqualizer(0.01f);
+      VectorValueEqualizer<Float2Vector> tightFloat2 =
+          new ValueEpsilonEqualizers.Float2EpsilonEqualizer(0.0005f);
+      VectorValueEqualizer<Float4Vector> defaultFloat4 =
+          new ValueEpsilonEqualizers.Float4EpsilonEqualizer(
+              ApproxEqualsVisitor.DEFAULT_FLOAT_EPSILON);
+      VectorValueEqualizer<Float8Vector> defaultFloat8 =
+          new ValueEpsilonEqualizers.Float8EpsilonEqualizer(
+              ApproxEqualsVisitor.DEFAULT_DOUBLE_EPSILON);
+
+      // Default 1-arg and legacy 3-arg overloads use DEFAULT_FLOAT_EPSILON for Float2.
+      assertFalse(root1.approxEquals(root2));
+      assertFalse(
+          root1.approxEquals(
+              root2,
+              new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.01f),
+              new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.01)));
+      assertTrue(root1.approxEquals(root3));
+      assertTrue(
+          root1.approxEquals(
+              root3,
+              new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.0f),
+              new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.0)));
+
+      // 4-arg overload applies float2DiffFunction independently from float4/float8 equalizers.
+      assertTrue(root1.approxEquals(root2, looseFloat2, defaultFloat4, defaultFloat8));
+      assertFalse(
+          root1.approxEquals(
+              root2,
+              tightFloat2,
+              new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.01f),
+              new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.01)));
+      assertFalse(
+          root1.approxEquals(
+              root2,
+              looseFloat2,
+              new ValueEpsilonEqualizers.Float4EpsilonEqualizer(1.0E-7f),
+              defaultFloat8));
+      assertFalse(
+          root1.approxEquals(
+              root2,
+              looseFloat2,
+              defaultFloat4,
+              new ValueEpsilonEqualizers.Float8EpsilonEqualizer(1.0E-7)));
+      assertFalse(
+          root1.approxEquals(
+              root3,
+              new ValueEpsilonEqualizers.Float2EpsilonEqualizer(0.0f),
+              new ValueEpsilonEqualizers.Float4EpsilonEqualizer(0.0f),
+              new ValueEpsilonEqualizers.Float8EpsilonEqualizer(0.0)));
+
+      assertFalse(root1.approxEquals(null, looseFloat2, defaultFloat4, defaultFloat8));
+      assertThrows(
+          NullPointerException.class,
+          () -> root1.approxEquals(null, null, defaultFloat4, defaultFloat8));
+      assertThrows(
+          NullPointerException.class,
+          () -> root1.approxEquals(null, looseFloat2, null, defaultFloat8));
+      assertThrows(
+          NullPointerException.class,
+          () -> root1.approxEquals(null, looseFloat2, defaultFloat4, null));
     }
   }
 

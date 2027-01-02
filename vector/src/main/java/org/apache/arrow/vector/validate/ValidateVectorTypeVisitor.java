@@ -31,6 +31,7 @@ import org.apache.arrow.vector.DecimalVector;
 import org.apache.arrow.vector.DurationVector;
 import org.apache.arrow.vector.ExtensionTypeVector;
 import org.apache.arrow.vector.FixedSizeBinaryVector;
+import org.apache.arrow.vector.Float2Vector;
 import org.apache.arrow.vector.Float4Vector;
 import org.apache.arrow.vector.Float8Vector;
 import org.apache.arrow.vector.IntVector;
@@ -293,6 +294,9 @@ public class ValidateVectorTypeVisitor implements VectorVisitor<Void, Void> {
           "Different duration time unit for vector and arrow type. Vector time unit %s, type time unit %s.",
           ((DurationVector) vector).getUnit(),
           arrowType.getUnit());
+    } else if (vector instanceof Float2Vector) {
+      validateVectorCommon(vector, ArrowType.FloatingPoint.class);
+      validateFloatingPointVector(vector, FloatingPointPrecision.HALF);
     } else if (vector instanceof Float4Vector) {
       validateVectorCommon(vector, ArrowType.FloatingPoint.class);
       validateFloatingPointVector(vector, FloatingPointPrecision.SINGLE);
