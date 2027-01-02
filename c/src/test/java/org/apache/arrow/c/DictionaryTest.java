@@ -110,6 +110,47 @@ public class DictionaryTest {
   }
 
   @Test
+  public void testImportMultipleDictionaryFieldsIntoSameProvider() throws Exception {
+    try (DictionaryProvider.MapDictionaryProvider firstProvider =
+            new DictionaryProvider.MapDictionaryProvider();
+        DictionaryProvider.MapDictionaryProvider secondProvider =
+            new DictionaryProvider.MapDictionaryProvider();
+        IntVector firstVector =
+            createEncodedVector(
+                firstProvider, new String[] {"first-a", "first-b"}, "first-a", "first-b");
+        IntVector secondVector =
+            createEncodedVector(
+                secondProvider, new String[] {"second-a", "second-b"}, "second-a", "second-b");
+        CDataDictionaryProvider importedDictionaries = new CDataDictionaryProvider();
+        FieldVector firstImported = importVector(firstVector, firstProvider, importedDictionaries);
+        FieldVector secondImported =
+            importVector(secondVector, secondProvider, importedDictionaries)) {
+      assertEquals(0L, firstImported.getField().getFieldType().getDictionary().getId());
+      assertEquals(1L, secondImported.getField().getFieldType().getDictionary().getId());
+
+      assertEquals(2, importedDictionaries.getDictionaryIds().size());
+      try (VarCharVector firstDecoded =
+              (VarCharVector)
+                  DictionaryEncoder.decode(firstImported, importedDictionaries.lookup(0L));
+          VarCharVector secondDecoded =
+              (VarCharVector)
+                  DictionaryEncoder.decode(secondImported, importedDictionaries.lookup(1L))) {
+        assertEquals("first-a", new String(firstDecoded.get(0), StandardCharsets.UTF_8));
+        assertEquals("second-b", new String(secondDecoded.get(1), StandardCharsets.UTF_8));
+      }
+    }
+  }
+
+  private FieldVector importVector(
+      IntVector vector, DictionaryProvider provider, CDataDictionaryProvider importedDictionaries) {
+    try (ArrowSchema schema = ArrowSchema.allocateNew(allocator);
+        ArrowArray array = ArrowArray.allocateNew(allocator)) {
+      Data.exportVector(allocator, vector, provider, array, schema);
+      return Data.importVector(allocator, array, schema, importedDictionaries);
+    }
+  }
+
+  @Test
   public void testWithDictionaryAndNonZeroOffset() throws Exception {
     try (DictionaryProvider.MapDictionaryProvider provider =
             new DictionaryProvider.MapDictionaryProvider();
@@ -236,9 +277,16 @@ public class DictionaryTest {
   /** Registers an aa/bb/cc dictionary with {@code provider} and encodes values with it. */
   private IntVector createEncodedVector(
       DictionaryProvider.MapDictionaryProvider provider, String... values) {
+    return createEncodedVector(provider, new String[] {"aa", "bb", "cc"}, values);
+  }
+
+  private IntVector createEncodedVector(
+      DictionaryProvider.MapDictionaryProvider provider,
+      String[] dictionaryValues,
+      String... values) {
     Dictionary dictionary =
         new Dictionary(
-            newStringVector("dict", "aa", "bb", "cc"),
+            newStringVector("dict", dictionaryValues),
             new DictionaryEncoding(0L, false, /* indexType= */ null));
     provider.put(dictionary);
     try (VarCharVector vector = newStringVector("vector", values)) {
